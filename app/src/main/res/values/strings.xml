@@ -163,7 +163,7 @@
     <string name="radar_active">1초 스캔 · 이번 주기 선택 %1$d방향 / 현재까지 재생 %2$d방향</string>
     <string name="radar_stopped">좌→우 스캔 정지</string>
     <string name="selective_heading">선택형 장애물 방향음</string>
-    <string name="selective_help">장착을 확인한 뒤 유선 스테레오 이어폰으로 시험하세요. 1초 동안 왼쪽에서 오른쪽으로 훑으며, 거리 기준 안의 장애물 영역마다 중심에서 클릭을 한 번 재생합니다.</string>
+    <string name="selective_help">장착을 확인한 뒤 유선 스테레오 이어폰으로 시험하세요. 1초 동안 왼쪽에서 오른쪽으로 훑으며 장애물 영역의 중심에서 음을 한 번 재생합니다. 가까우면 솔(70cm 이하), 중간은 미(1.4m 이하), 멀면 도입니다.</string>
     <string name="selective_mount_confirm">카메라 오버레이에서 센서 A/B 배치와 격자의 좌우·상하 방향을 확인했습니다.</string>
     <string name="selective_limit">최대 안내 영역 수</string>
     <string name="selective_range_label">최대 안내 거리</string>

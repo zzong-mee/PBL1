@@ -22,10 +22,11 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     private val schedule = SelectiveSweep()
     private var maximumRangeMm = 2000
     private var regions = emptyList<SelectiveSpatialPolicy.Region>()
-    private var directions = emptyMap<Int, Int>()
+    private data class Sound(val direction: Int, val note: DistanceNote? = null)
+    private var directions = emptyMap<Int, Sound>()
     private var playingRegion: Int? = null
-    private val cache=linkedMapOf<Int,ShortArray>()
-    private val requested=mutableSetOf<Int>()
+    private val cache = linkedMapOf<Sound, ShortArray>()
+    private val requested = mutableSetOf<Sound>()
     private var track:AudioTrack?=null
     private var origin=0L
     private var cycle=-1L
@@ -62,21 +63,22 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         val now = SystemClock.elapsedRealtime()
         val wanted = if (selective) {
             regions = selection.select(points.filter { it.point.rangeMm <= maximumRangeMm }, receivedAt, now, limit)
-            directions = regions.associate { it.id to engine.nearest(it.azimuth, it.elevation) }
+            directions = regions.associate { it.id to Sound(engine.nearest(it.azimuth, it.elevation), it.note) }
             if (playingRegion !in directions) silence()
             directions.values.toSet()
         } else RadarScanPolicy.candidates(points, now).values
-            .map { engine.nearest(it.point.azimuthDegrees, it.point.elevationDegrees) }.toSet()
+            .map { Sound(engine.nearest(it.point.azimuthDegrees, it.point.elevationDegrees)) }.toSet()
         val generation=token
-        for(index in wanted) if(index !in cache && requested.add(index)) {
+        for (sound in wanted) if (sound !in cache && requested.add(sound)) {
             worker.execute {
                 try {
-                    val rendered=engine.render(index,20)
+                    val rendered = sound.note?.let { engine.renderNote(sound.direction, it) }
+                        ?: engine.render(sound.direction, 20)
                     main.post {
                         if(!closed && generation==token){
-                            requested.remove(index)
+                            requested.remove(sound)
                             if(cache.size>=64)cache.remove(cache.keys.first())
-                            cache[index]=rendered
+                            cache[sound] = rendered
                         }
                     }
                 }catch(e:Exception){main.post{if(!closed && generation==token)stop(R.string.hrtf_error)}}
@@ -146,7 +148,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
                 val value=RadarScanPolicy.current(plan,points,position,now)
                 if(value!=null){
                     val index=bank!!.nearest(value.point.azimuthDegrees,value.point.elevationDegrees)
-                    val samples=cache[index]
+                    val samples = cache[Sound(index)]
                     if(samples!=null){
                         try{play(samples,DistanceBeepPolicy.signal(value.point.rangeMm,null,0)!!.gain);played++}
                         catch(e:Exception){android.util.Log.e("ThirdEyeAudio","Radar playback failed",e);stop(R.string.hrtf_error);return}
@@ -166,7 +168,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         val next = schedule.next(fresh, now) { id -> directions[id] in cache }
         if (next != null) {
             val samples = cache.getValue(directions.getValue(next.id))
-            play(samples, DistanceBeepPolicy.signal(next.rangeMm, null, 0)!!.gain)
+            play(samples, 1f)
             playingRegion = next.id
             val durationMs = (samples.size / 2 * 1000L + 44099) / 44100
             schedule.played(SystemClock.elapsedRealtime(), durationMs + 50)

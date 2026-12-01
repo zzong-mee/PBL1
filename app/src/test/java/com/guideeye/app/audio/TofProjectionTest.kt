@@ -60,6 +60,19 @@ class TofProjectionTest {
         assertTrue(pcm.maxOf{abs(it.toInt())} in 1..19661)
         assertFalse(pcm.filterIndexed { i,_->i%2==0 }.toShortArray().contentEquals(pcm.filterIndexed { i,_->i%2==1 }.toShortArray()))
     }
+    @Test fun `distance notes have equal length and distinct directional stereo samples`() {
+        val bytes = javaClass.getResourceAsStream("/kemar-spatial.bin")!!.use { it.readBytes() }
+        val bank = SpatialHrirBank(bytes)
+        val direction = bank.nearest(25.0, 20.0)
+        val notes = DistanceNote.entries.map { bank.renderNote(direction, it) }
+        notes.forEach { pcm ->
+            assertEquals((44100 * 90 / 1000 + 511) * 2, pcm.size)
+            assertTrue(pcm.maxOf { abs(it.toInt()) } in 1..19661)
+            assertTrue((0 until pcm.size step 2).any { pcm[it] != pcm[it + 1] })
+        }
+        assertFalse(notes[0].contentEquals(notes[1]))
+        assertFalse(notes[1].contentEquals(notes[2]))
+    }
     @Test fun `actual firmware writer fixture keeps the invalid first cell and valid last cell`() {
         val json=javaClass.getResourceAsStream("/tof-grid-packet.json")!!.bufferedReader().use { JSONObject(it.readText()) }
         val parsed=TofGridFrame.parse(json,100)!!

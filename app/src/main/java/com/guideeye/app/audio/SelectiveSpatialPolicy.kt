@@ -4,6 +4,34 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToLong
 
+internal enum class DistanceNote(val frequencyHz: Double) {
+    DO(523.251), MI(659.255), SOL(783.991);
+
+    companion object {
+        private const val NEAR_MM = 700
+        private const val FAR_MM = 1400
+        private const val HYSTERESIS_MM = 50
+
+        fun forRange(mm: Int, previous: DistanceNote?): DistanceNote {
+            val near = when (previous) {
+                SOL -> NEAR_MM + HYSTERESIS_MM
+                MI, DO -> NEAR_MM - HYSTERESIS_MM
+                null -> NEAR_MM
+            }
+            val far = when (previous) {
+                DO -> FAR_MM - HYSTERESIS_MM
+                SOL, MI -> FAR_MM + HYSTERESIS_MM
+                null -> FAR_MM
+            }
+            return when {
+                mm <= near -> SOL
+                mm <= far -> MI
+                else -> DO
+            }
+        }
+    }
+}
+
 internal class SelectiveSpatialPolicy {
     data class Region(
         val id: Int,
@@ -12,7 +40,8 @@ internal class SelectiveSpatialPolicy {
         val azimuth: Double,
         val elevation: Double,
         val validUntil: Long,
-        val observations: Int
+        val observations: Int,
+        val note: DistanceNote
     )
 
     private var regions = emptyList<Region>()
@@ -49,7 +78,8 @@ internal class SelectiveSpatialPolicy {
             previous.remove(match)
             updated.add(Region(match?.id ?: nextId++, cells, range, azimuth, elevation,
                 cells.minOf { it.validUntil },
-                if (match == null) 1 else (match.observations + if (newFrame) 1 else 0).coerceAtMost(4)))
+                if (match == null) 1 else (match.observations + if (newFrame) 1 else 0).coerceAtMost(4),
+                DistanceNote.forRange(range, match?.note)))
         }
         regions = updated
         frameAt = receivedAt

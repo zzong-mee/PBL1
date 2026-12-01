@@ -76,6 +76,30 @@ class SelectiveSpatialPolicyTest {
         assertTrue(TofProjection.measuredTargets(frame, mount, mount, false, 971).isEmpty())
     }
 
+    @Test fun nearerRegionsUseHigherNotesAtTheNominalBoundaries() {
+        val policy = SelectiveSpatialPolicy()
+        val regions = policy.select(listOf(cell(0, 700, 20.0), cell(3, 1400, 0.0),
+            cell(7, 1401, -20.0)), 10, 10, 5)
+        assertEquals(listOf(DistanceNote.SOL, DistanceNote.MI, DistanceNote.DO),
+            regions.sortedBy { it.rangeMm }.map { it.note })
+    }
+
+    @Test fun trackedRegionKeepsItsNoteThroughSmallRangeChanges() {
+        val policy = SelectiveSpatialPolicy()
+        fun note(mm: Int, time: Long) =
+            policy.select(listOf(cell(0, mm, 20.0)), time, time, 1).single().note
+        assertEquals(DistanceNote.SOL, note(700, 10))
+        assertEquals(DistanceNote.SOL, note(740, 20))
+        assertEquals(DistanceNote.MI, note(751, 30))
+        assertEquals(DistanceNote.MI, note(675, 40))
+        assertEquals(DistanceNote.SOL, note(650, 50))
+        assertEquals(DistanceNote.MI, note(1400, 60))
+        assertEquals(DistanceNote.MI, note(1440, 70))
+        assertEquals(DistanceNote.DO, note(1451, 80))
+        assertEquals(DistanceNote.DO, note(1370, 90))
+        assertEquals(DistanceNote.MI, note(1350, 100))
+    }
+
     @Test fun sustainedRegionOutranksSlightlyCloserNewRegion() {
         val policy = SelectiveSpatialPolicy()
         val persistent = cell(0, 650, 20.0)
