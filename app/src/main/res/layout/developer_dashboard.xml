@@ -13,6 +13,8 @@
             <TextView android:id="@+id/camera_status" style="@style/DashboardText" android:text="@string/camera_status" />
             <Button android:id="@+id/use_phone_camera" style="@style/DashboardButton" android:text="@string/phone_preview_start" />
             <TextView style="@style/DashboardText" android:text="@string/phone_preview_help" />
+            <CheckBox android:id="@+id/tof_overlay_enabled" android:layout_width="match_parent" android:layout_height="wrap_content" android:checked="true" android:text="ToF 예상 투영 (미보정)" />
+            <CheckBox android:id="@+id/tof_overlay_swap" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="A/B 좌우 교환 (기본 A=왼쪽 가정)" />
             <com.guideeye.app.vision.DetectionPreview android:id="@+id/camera_preview"
                 android:layout_width="match_parent" android:layout_height="260dp"
                 android:background="#142532" android:importantForAccessibility="no" />
@@ -51,12 +53,19 @@
         <LinearLayout style="@style/DashboardCard">
             <TextView style="@style/DashboardHeading" android:text="@string/tof_grid_heading" />
 
+            <TextView style="@style/DashboardText" android:text="센서 방향 확인 (화면 표시 전용 · 융합 미보정)" />
             <TextView style="@style/DashboardText" android:text="@string/tof_rotation_a" />
             <Spinner android:id="@+id/tof_rotation_a" android:layout_width="match_parent" android:layout_height="64dp" android:saveEnabled="false" />
             <CheckBox android:id="@+id/tof_mirror_a" android:layout_width="match_parent" android:layout_height="64dp" android:text="@string/tof_mirror_a" android:saveEnabled="false" />
             <TextView style="@style/DashboardText" android:text="@string/tof_rotation_b" />
             <Spinner android:id="@+id/tof_rotation_b" android:layout_width="match_parent" android:layout_height="64dp" android:saveEnabled="false" />
             <CheckBox android:id="@+id/tof_mirror_b" android:layout_width="match_parent" android:layout_height="64dp" android:text="@string/tof_mirror_b" android:saveEnabled="false" />
+            <TextView style="@style/DashboardText" android:text="캘리브레이션 원본 수집 (20프레임, 안경과 표적 고정)" />
+            <EditText android:id="@+id/calibration_distance" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="number" android:hint="실제 거리 mm (300~4000)" />
+            <EditText android:id="@+id/calibration_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:inputType="text" android:hint="표적 위치 / 기준 센서 (예: A 중앙)" />
+            <Button android:id="@+id/calibration_capture" style="@style/DashboardButton" android:text="측정 시작 / 취소" />
+            <Button android:id="@+id/calibration_export" style="@style/DashboardButton" android:text="최근 측정 JSON 저장" />
+            <TextView android:id="@+id/calibration_status" style="@style/DashboardText" android:text="측정 대기 · 융합 미보정" />
             <TextView android:id="@+id/tof_grid_waiting" style="@style/DashboardText"
                 android:text="@string/tof_grid_waiting" />
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -77,7 +86,10 @@
             </LinearLayout>
             <TextView style="@style/DashboardText"
                 android:text="거리 색상(mm): 빨강 1~100 · 주황 101~200 · 노랑 201~300 · 연두 301~500 · 초록 501~1000 · 파랑 1001~4000 · 회색 측정 불가" />
-            <CheckBox android:id="@+id/tof_mount_confirm" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="64dp" android:text="@string/tof_mount_confirm" android:saveEnabled="false" />
+            <TextView style="@style/DashboardText" android:text="위험 분석 · 빨간 테두리 DANGER / 노란 테두리 CAUTION" />
+            <TextView android:id="@+id/tof_risk_debug" style="@style/DashboardText"
+                android:text="ToF 위험 분석 대기" />
+            <CheckBox android:id="@+id/tof_mount_confirm" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="64dp" android:text="@string/tof_mount_confirm" android:saveEnabled="false" android:visibility="gone" />
             <Button android:id="@+id/tof_spatial_toggle" style="@style/DashboardButton" android:text="@string/tof_spatial_enable" android:visibility="gone" />
             <TextView android:id="@+id/tof_spatial_status" style="@style/DashboardText" android:text="@string/hrtf_preparing" android:visibility="gone" />
             <TextView android:id="@+id/tof_spatial_target" style="@style/DashboardText" android:text="@string/distance_tone_no_target" android:visibility="gone" />
@@ -89,6 +101,9 @@
             <TextView android:id="@+id/radar_status" style="@style/DashboardText" android:text="@string/hrtf_preparing" android:visibility="gone" />
             <TextView style="@style/DashboardHeading" android:text="@string/selective_heading" />
             <TextView style="@style/DashboardText" android:text="@string/selective_help" />
+            <CheckBox android:id="@+id/selective_mount_confirm" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:minHeight="64dp" android:saveEnabled="false"
+                android:text="@string/selective_mount_confirm" />
             <TextView android:id="@+id/selective_limit_label" style="@style/DashboardText"
                 android:labelFor="@id/selective_limit" android:text="@string/selective_limit" />
             <Spinner android:id="@+id/selective_limit" android:layout_width="match_parent"

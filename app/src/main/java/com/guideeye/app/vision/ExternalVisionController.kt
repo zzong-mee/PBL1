@@ -16,13 +16,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 class ExternalVisionController(context: Context, private val status: (Int) -> Unit,
     private val result: (Bitmap,List<Detection>,Long) -> Unit = { bitmap,_,_ -> bitmap.recycle() },
     private val onGrid: (TofGridFrame?) -> Unit = {},
-    private val onDetections: (List<Detection>,Long) -> Unit = { _,_ -> }) {
+    private val onDetections: (List<Detection>,Long) -> Unit = { _,_ -> },
+    private val onTracks: (List<TwoStageObjectTracker.TrackedDetection>,Long) -> Unit = { _,_ -> }) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val busy = AtomicBoolean(false)
     @Volatile private var generation = 0
     private var detector: YoloXDetector? = null
+    private val tracker = TwoStageObjectTracker()
+    private var trackerGeneration = -1
     private var latest: Pair<Long,List<Detection>>? = null
     private var closed = false
     private val usb = UsbDistanceController(context, { code ->
@@ -64,16 +67,48 @@ class ExternalVisionController(context: Context, private val status: (Int) -> Un
                         bitmap = rotated
                         decoded = bitmap
                     }
+                } else {
+                    // Fixed physical mounting of the USB glasses camera.
+                    val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height,
+                        android.graphics.Matrix().apply { postRotate(90f); postScale(-1f, 1f) }, true)
+                    if (rotated !== bitmap) bitmap.recycle()
+                    bitmap = rotated
+                    decoded = bitmap
+                    // Center crop to landscape 4:3 without stretching pixels.
+                    val cropWidth = minOf(bitmap.width, bitmap.height * 4 / 3).coerceAtLeast(1)
+                    val cropHeight = minOf(bitmap.height, cropWidth * 3 / 4).coerceAtLeast(1)
+                    val cropped = Bitmap.createBitmap(bitmap,
+                        (bitmap.width - cropWidth) / 2, (bitmap.height - cropHeight) / 2,
+                        cropWidth, cropHeight)
+                    if (cropped !== bitmap) bitmap.recycle()
+                    bitmap = cropped
+                    decoded = bitmap
+                }
+                if (!respectExif) {
+                    // Center crop USB frames to an exact 2:1 aspect ratio.
+                    val cropHeight = minOf(bitmap.height, bitmap.width / 2)
+                    require(cropHeight > 0)
+                    val cropWidth = cropHeight * 2
+                    val cropped = Bitmap.createBitmap(bitmap,
+                        (bitmap.width - cropWidth) / 2,
+                        (bitmap.height - cropHeight) / 2,
+                        cropWidth, cropHeight)
+                    if (cropped !== bitmap) bitmap.recycle()
+                    bitmap = cropped
+                    decoded = bitmap
                 }
                 val frame = bitmap
                 val start=SystemClock.elapsedRealtime()
                 val engine=detector ?: YoloXDetector(app).also { detector=it }
                 val detections=engine.detect(bitmap)
+                if (trackerGeneration != token) { tracker.reset(); trackerGeneration = token }
+                val tracked = tracker.update(detections)
                 val elapsed=SystemClock.elapsedRealtime()-start
                 main.post {
                     if(!closed && token==generation) {
                         latest=received to detections
                         onDetections(detections, received)
+                        onTracks(tracked, received)
                         status(R.string.external_vision_ready)
                         result(frame,detections,elapsed)
                     } else frame.recycle()

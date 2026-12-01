@@ -164,6 +164,7 @@
     <string name="radar_stopped">좌→우 스캔 정지</string>
     <string name="selective_heading">선택형 장애물 방향음</string>
     <string name="selective_help">장착을 확인한 뒤 유선 스테레오 이어폰으로 시험하세요. ToF 거리 격자로 장애물 영역의 추정 방향과 거리를 소리로 안내합니다.</string>
+    <string name="selective_mount_confirm">카메라 오버레이에서 센서 A/B 배치와 격자의 좌우·상하 방향을 확인했습니다.</string>
     <string name="selective_limit">최대 안내 영역 수</string>
     <string name="selective_enable">선택형 방향음 켜기</string>
     <string name="selective_disable">선택형 방향음 끄기</string>

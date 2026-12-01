@@ -1,5 +1,7 @@
 package com.guideeye.app.audio
 
+import com.guideeye.app.usb.TofGrid
+import com.guideeye.app.usb.TofGridFrame
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -50,6 +52,23 @@ class SelectiveSpatialPolicyTest {
         schedule.played(near.id, 1100, 50)
         assertEquals(far, schedule.next(regions, 1280) { true })
         assertNull(schedule.next(regions, 3001) { true })
+    }
+
+    @Test fun measuredDirectionUsesOverlayMountSwapAndFreshness() {
+        val grid = TofGrid(List(64) { if (it == 27) 1000 else null },
+            List(64) { if (it == 27) 5 else null }, 30)
+        val empty = TofGrid(List(64) { null }, List(64) { null }, 0)
+        val frame = TofGridFrame(grid, empty, 100)
+        val mount = TofMount(0.0, 0.0, 45.0, 45.0, 0, false)
+        fun target(swap: Boolean, orientation: TofMount = mount) =
+            TofProjection.measuredTargets(frame, orientation, mount, swap, 10).single()
+        val left = target(false)
+        assertTrue(left.point.azimuthDegrees > 0)
+        assertTrue(target(true).point.azimuthDegrees < 0)
+        assertTrue(left.point.elevationDegrees > 0)
+        assertTrue(target(false, mount.copy(quarterTurns = 2)).point.elevationDegrees < 0)
+        assertEquals(1070L, left.validUntil)
+        assertTrue(TofProjection.measuredTargets(frame, mount, mount, false, 971).isEmpty())
     }
 
     @Test fun sustainedRegionOutranksSlightlyCloserNewRegion() {

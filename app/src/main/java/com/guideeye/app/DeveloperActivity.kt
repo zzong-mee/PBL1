@@ -18,6 +18,9 @@ import android.widget.Spinner
 import android.widget.ArrayAdapter
 import android.widget.AdapterView
 import com.guideeye.app.audio.*
+import com.guideeye.app.fusion.IndependentTofRiskEngine
+import com.guideeye.app.fusion.IndependentTofWarningGate
+import com.guideeye.app.fusion.TofApproachTracker
 import com.guideeye.app.usb.TofGrid
 import com.guideeye.app.usb.TofGridFrame
 import com.guideeye.app.audio.HrtfTestController
@@ -34,6 +37,12 @@ import com.guideeye.app.vision.YoloXDetector
 import com.guideeye.app.usb.UsbDistanceController
 
 class DeveloperActivity : Activity() {
+    private var calibrationSession: org.json.JSONObject? = null
+    private var calibrationFrames = org.json.JSONArray()
+    private var calibrationResult: String? = null
+    private var calibrationLastAt = -1L
+    private var calibrationDeadline = 0L
+    private var calibrationExportSnapshot: String? = null
     private val distances: DistanceSource = MockDistanceSource()
     private lateinit var speech: KoreanSpeechGuide
     private var mockEnabled = true
@@ -48,7 +57,23 @@ class DeveloperActivity : Activity() {
     private lateinit var spatial: TofSpatialController
     private val spatialSelector=TofTargetSelector()
     private var gridFrame: TofGridFrame?=null
+    private val debugApproach = TofApproachTracker()
+    private val debugRiskEngine = IndependentTofRiskEngine()
+    private val debugGate = IndependentTofWarningGate()
+    private var debugRisks = emptyList<IndependentTofRiskEngine.Risk>()
+    private val projectedTracker = com.guideeye.app.fusion.ProjectedRangeTracker()
+    private val projectedRisk = com.guideeye.app.fusion.ProjectedRiskEngine()
+    private var fusedRisks = emptyList<com.guideeye.app.fusion.ProjectedRiskEngine.Risk>()
+    private var fusedAt = -1L
+    private fun resetFusion() {
+        projectedTracker.reset()
+        projectedRisk.reset()
+        fusedRisks = emptyList()
+        fusedAt = -1L
+    }
+    private var debugWarning: IndependentTofRiskEngine.Risk? = null
     private lateinit var hrtf: HrtfTestController
+    private lateinit var measuredTest: com.guideeye.app.speech.MeasuredHrtfTest
     private lateinit var distanceTone: DistanceToneController
     private var fullTestEnabled = false
     private var lastJpegAt = 0L
@@ -61,7 +86,24 @@ class DeveloperActivity : Activity() {
         super.onCreate(savedInstanceState)
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         setContentView(R.layout.activity_developer)
+        measuredTest = com.guideeye.app.speech.MeasuredHrtfTest(this)
+        findViewById<Button>(R.id.hrtf_stop).setOnLongClickListener {
+            measuredTest.stop(); true
+        }
         setupFullTest()
+        setupCalibration()
+        val savedOrientation = com.guideeye.app.fusion.TofOrientationSettings.load(this)
+        findViewById<CheckBox>(R.id.tof_overlay_swap).isChecked = savedOrientation.swap
+        findViewById<CheckBox>(R.id.tof_mirror_a).isChecked = savedOrientation.aMirror
+        findViewById<CheckBox>(R.id.tof_mirror_b).isChecked = savedOrientation.bMirror
+        listOf(R.id.tof_overlay_enabled,R.id.tof_overlay_swap).forEach { id ->
+            findViewById<CheckBox>(id).setOnCheckedChangeListener { _,_ -> if (id == R.id.tof_overlay_swap) {
+                    findViewById<CheckBox>(R.id.selective_mount_confirm).isChecked = false
+                    saveOrientation()
+                }
+                resetFusion()
+                refreshTofOverlay() }
+        }
         distanceTone = DistanceToneController(this, { code ->
             findViewById<TextView>(R.id.distance_tone_status).setText(code)
             findViewById<Button>(R.id.toggle_distance_tone).setText(
@@ -98,13 +140,13 @@ class DeveloperActivity : Activity() {
         }
         hrtfDirections.forEach { (id, direction) ->
             findViewById<Button>(id).setOnClickListener {
-                if (foreground) { selective.stop(); radar.stop(); spatial.stop(); distanceTone.stop(); hrtf.play(direction.first) }
+                if (foreground) { selective.stop(); radar.stop(); spatial.stop(); distanceTone.stop(); measuredTest.show(direction.first, { hrtf.stop(); speech.stop() }) }
             }
         }
         findViewById<Button>(R.id.hrtf_circle).setOnClickListener {
-            if (foreground) { selective.stop(); radar.stop(); spatial.stop(); distanceTone.stop(); hrtf.play(0,true) }
+            if (foreground) { selective.stop(); radar.stop(); spatial.stop(); distanceTone.stop(); measuredTest.show(0, { hrtf.stop(); speech.stop() }, true) }
         }
-        findViewById<Button>(R.id.hrtf_stop).setOnClickListener { hrtf.stop() }
+        findViewById<Button>(R.id.hrtf_stop).setOnClickListener { hrtf.stop(); measuredTest.stop() }
         findViewById<SeekBar>(R.id.hrtf_distance).setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                 virtualDistance = progress + 200
@@ -154,20 +196,24 @@ class DeveloperActivity : Activity() {
             when {
                 selective.enabled -> selective.stop()
                 !foreground || !usbMode -> status.setText(R.string.distance_tone_usb_only)
-                !findViewById<CheckBox>(R.id.tof_mount_confirm).isChecked ->
+                !findViewById<CheckBox>(R.id.selective_mount_confirm).isChecked ->
                     status.setText(R.string.tof_calibration_required)
                 else -> {
                     radar.stop()
                     spatial.stop()
                     hrtf.stop()
                     distanceTone.stop()
+                    measuredTest.stop()
                     speech.stop()
                     selective.start()
                     refreshGrid()
                 }
             }
         }
-        listOf(R.id.tof_mount_confirm, R.id.tof_mirror_a, R.id.tof_mirror_b).forEach { id ->
+        findViewById<CheckBox>(R.id.selective_mount_confirm).setOnCheckedChangeListener { _, confirmed ->
+            if (!confirmed) selective.stop()
+        }
+        listOf(R.id.selective_mount_confirm, R.id.tof_mirror_a, R.id.tof_mirror_b).forEach { id ->
             ButtonTouchFeedback.install(findViewById(id)) { name -> speech.announceButton(name) }
         }
         findViewById<Spinner>(R.id.radar_limit).apply {
@@ -189,10 +235,12 @@ class DeveloperActivity : Activity() {
         listOf(R.id.tof_rotation_a,R.id.tof_rotation_b).forEach { id ->
             findViewById<Spinner>(id).apply {
                 adapter=ArrayAdapter.createFromResource(this@DeveloperActivity,R.array.tof_rotations,android.R.layout.simple_spinner_dropdown_item)
+                setSelection(if (id == R.id.tof_rotation_a) savedOrientation.aTurns else savedOrientation.bTurns)
                 onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(parent:AdapterView<*>?, view:View?, position:Int, itemId:Long) {
                         this@DeveloperActivity.findViewById<CheckBox>(R.id.tof_mount_confirm).isChecked=false
-                        radar.stop(); spatial.stop(); spatialSelector.reset(); refreshGrid()
+                        this@DeveloperActivity.findViewById<CheckBox>(R.id.selective_mount_confirm).isChecked = false
+                        saveOrientation(); resetFusion(); radar.stop(); spatial.stop(); spatialSelector.reset(); refreshGrid()
                     }
                     override fun onNothingSelected(parent:AdapterView<*>?) {}
                 }
@@ -201,7 +249,8 @@ class DeveloperActivity : Activity() {
         listOf(R.id.tof_mirror_a,R.id.tof_mirror_b).forEach { id ->
             findViewById<CheckBox>(id).setOnCheckedChangeListener { _,_ ->
                 findViewById<CheckBox>(R.id.tof_mount_confirm).isChecked=false
-                radar.stop(); spatial.stop(); spatialSelector.reset(); refreshGrid()
+                this@DeveloperActivity.findViewById<CheckBox>(R.id.selective_mount_confirm).isChecked = false
+                saveOrientation(); resetFusion(); radar.stop(); spatial.stop(); spatialSelector.reset(); refreshGrid()
             }
         }
         findViewById<CheckBox>(R.id.tof_mount_confirm).setOnCheckedChangeListener { _, confirmed ->
@@ -234,10 +283,13 @@ class DeveloperActivity : Activity() {
         findViewById<View>(R.id.root).requestApplyInsets()
         usbMode = savedInstanceState?.getBoolean("usbMode", true) ?: true
         mockEnabled = savedInstanceState?.getBoolean("mockEnabled", true) ?: true
+        var usbTracks = emptyList<com.guideeye.app.vision.TwoStageObjectTracker.TrackedDetection>()
+        var phoneTracks = emptyList<com.guideeye.app.vision.TwoStageObjectTracker.TrackedDetection>()
         vision = ExternalVisionController(this, { code ->
             if (usbMode && foreground) {
                 findViewById<TextView>(R.id.camera_status).setText(code)
                 if (code != R.string.external_vision_ready) {
+                    resetFusion()
                     findViewById<DetectionPreview>(R.id.camera_preview).clear()
                     findViewById<TextView>(R.id.video).setText(R.string.video_placeholder)
                 }
@@ -246,11 +298,24 @@ class DeveloperActivity : Activity() {
             if (usbMode && foreground) {
                 lastDetectionAt = android.os.SystemClock.elapsedRealtime()
                 lastDetectionCount = detections.size
-                findViewById<DetectionPreview>(R.id.camera_preview).show(bitmap,detections)
-                val objects = detections.joinToString { "${YoloXDetector.labels[it.classId]} ${(it.confidence*100).toInt()}%" }
-                findViewById<TextView>(R.id.video).text = getString(R.string.external_detection_info, elapsed,
-                    objects.ifEmpty { getString(R.string.no_objects_detected) })
+                findViewById<DetectionPreview>(R.id.camera_preview).show(bitmap,detections,usbTracks)
+                refreshTofOverlay()
+                renderFusion(elapsed)
             } else bitmap.recycle()
+        }, onTracks = { tracks, received ->
+            if (foreground && usbMode) {
+                usbTracks = tracks
+                val now = android.os.SystemClock.elapsedRealtime()
+                val a = mount(true); val b = mount(false)
+                val cells = com.guideeye.app.fusion.ProjectedCellAssociator.associate(
+                    tracks, gridFrame, received, now,
+                    listOf(a.quarterTurns to a.mirrorColumns, b.quarterTurns to b.mirrorColumns),
+                    findViewById<CheckBox>(R.id.tof_overlay_swap).isChecked)
+                val measurements = com.guideeye.app.fusion.ProjectedObjectDistance.estimate(cells)
+                val estimates = projectedTracker.update(measurements, tracks.map { it.trackId }.toSet(), received, now)
+                fusedRisks = projectedRisk.evaluate(tracks, estimates, received, now)
+                fusedAt = received
+            }
         })
         phone = PhoneCameraController(this, { code ->
             if (!usbMode) {
@@ -264,15 +329,16 @@ class DeveloperActivity : Activity() {
             if (!usbMode && foreground) {
                 lastDetectionAt = android.os.SystemClock.elapsedRealtime()
                 lastDetectionCount = detections.size
-                findViewById<DetectionPreview>(R.id.camera_preview).show(bitmap, detections)
+                findViewById<DetectionPreview>(R.id.camera_preview).show(bitmap, detections, phoneTracks)
                 val objects = detections.joinToString { "${YoloXDetector.labels[it.classId]} ${(it.confidence * 100).toInt()}%" }
                 findViewById<TextView>(R.id.video).text = getString(R.string.external_detection_info, elapsed, objects)
             } else bitmap.recycle()
-        })
+        }, onTracks = { tracks, _ -> phoneTracks = tracks })
         findViewById<Button>(R.id.use_phone_camera).setOnClickListener {
             usb.disconnect()
             vision.stop()
             usbMode = false
+            resetFusion()
             updateMode()
             startPhoneCamera()
         }
@@ -289,6 +355,7 @@ class DeveloperActivity : Activity() {
                 }
                 if (status == R.string.usb_detached) selective.stop()
                 if (status != R.string.usb_receiving) {
+                    resetFusion()
                     if (status != R.string.external_camera_error) clearUsbDistances()
                     vision.stop()
                     findViewById<DetectionPreview>(R.id.camera_preview).clear()
@@ -314,8 +381,15 @@ class DeveloperActivity : Activity() {
             findViewById<TextView>(R.id.sensor_status).setText(
                 if (failed) R.string.tof_device_error else R.string.usb_sensor_status)
         }, { frame ->
-            gridFrame=frame
-            refreshGrid()
+            if (foreground && usbMode) {
+                captureCalibration(frame)
+                gridFrame=frame
+                val now = android.os.SystemClock.elapsedRealtime()
+                debugRisks = debugRiskEngine.evaluate(debugApproach.update(frame), now)
+                debugWarning = debugGate.offer(debugRisks, now)
+                if (frame == null) resetDebugRisk()
+                refreshGrid()
+            }
         })
         findViewById<Button>(R.id.connect_usb).setOnClickListener {
             usbMode = true
@@ -362,6 +436,125 @@ class DeveloperActivity : Activity() {
         }
     }
 
+    private fun renderFusion(elapsed: Long) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val lines = fusedRisks.filter { now-fusedAt in 0..750 }.mapIndexed { i, risk ->
+            val e = risk.estimate
+            val distance = risk.conservativeDistanceMm?.let { "%.2fm".format(it/1000) } ?: "미확정"
+            val speed = e?.closingMmPerSecond?.let { "%.2fm/s".format(it/1000) } ?: "미확정"
+            val mt = e?.ttcSeconds?.let { "%.1f초".format(it) } ?: "—"
+            val vt = risk.visualTtcSeconds?.let { "%.1f초".format(it) } ?: "—"
+            val growth = risk.expansionPerSecond?.let { "%.1f%%/s".format(it*100) } ?: "—"
+            val label = YoloXDetector.labels.getOrNull(risk.classId) ?: "미분류"
+            "${i+1}. #${risk.trackId} $label · ${risk.mobility} · ${risk.level} (점수 ${risk.score})\n" +
+                "거리 $distance · 접근 $speed · ToF TTC $mt · 영상 TTC $vt\n" +
+                "크기 변화 $growth · 경로 중첩 " +
+                "%.0f%% → %.0f%% · %s".format(
+                    risk.pathOverlap*100,risk.predictedPathOverlap*100,risk.reason)
+        }
+        findViewById<TextView>(R.id.video).text = "실험적 센서 융합 · 미보정 · 음성 경고 없음\n" +
+            lines.ifEmpty { listOf("유효 객체 없음 또는 측정 대기") }.joinToString("\n\n")
+    }
+
+    private fun calibrationStatus(message: String) {
+        findViewById<TextView>(R.id.calibration_status).text = message
+    }
+
+    private fun cancelCalibration(message: String) {
+        if (calibrationSession != null) {
+            calibrationSession = null
+            calibrationStatus(message)
+        }
+    }
+
+    private fun setupCalibration() {
+        findViewById<Button>(R.id.calibration_capture).setOnClickListener {
+            if (calibrationSession != null) {
+                cancelCalibration("측정 취소")
+                return@setOnClickListener
+            }
+            val distance = findViewById<android.widget.EditText>(R.id.calibration_distance).text.toString().toIntOrNull()
+            val label = findViewById<android.widget.EditText>(R.id.calibration_label).text.toString().trim()
+            if (!foreground || !usbMode || distance == null || distance !in 300..4000 || label.isEmpty()) {
+                calibrationStatus("USB 모드, 실제 거리 300~4000mm 및 표적 위치 입력 필요")
+                return@setOnClickListener
+            }
+            val a = mount(true)
+            val b = mount(false)
+            calibrationFrames = org.json.JSONArray()
+            calibrationLastAt = -1L
+            calibrationDeadline = android.os.SystemClock.elapsedRealtime() + 60000L
+            calibrationSession = org.json.JSONObject().apply {
+                put("schema_version", 1)
+                put("reference_distance_mm", distance)
+                put("target_label", label)
+                put("grid_order", "st_uld_raw")
+                put("optically_validated", false)
+                put("sensor_separation_mm", 20)
+                put("sensor_height_mm", 20)
+                put("sensor_z_mm", -0.5)
+                put("sensor_axis_separation_deg", 55)
+                put("a_rotation_quarters", a.quarterTurns)
+                put("b_rotation_quarters", b.quarterTurns)
+                put("a_mirror_columns", a.mirrorColumns)
+                put("b_mirror_columns", b.mirrorColumns)
+                put("frames", calibrationFrames)
+            }
+            calibrationStatus("수집 중 0/20")
+        }
+        findViewById<Button>(R.id.calibration_export).setOnClickListener {
+            val result = calibrationResult
+            if (result == null) {
+                calibrationStatus("완료된 측정 없음")
+                return@setOnClickListener
+            }
+            calibrationExportSnapshot = result
+            startActivityForResult(android.content.Intent(android.content.Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                type = "application/json"
+                putExtra(android.content.Intent.EXTRA_TITLE, "third_eye_calibration_${System.currentTimeMillis()}.json")
+            }, 602)
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != 602) return
+        val snapshot = calibrationExportSnapshot
+        calibrationExportSnapshot = null
+        if (resultCode != RESULT_OK || snapshot == null) return
+        val uri = data?.data ?: return
+        try {
+            val stream = contentResolver.openOutputStream(uri) ?: error("No output stream")
+            stream.use { it.write(snapshot.toByteArray(Charsets.UTF_8)) }
+            calibrationStatus("JSON 저장 완료")
+        } catch (e: Exception) {
+            calibrationStatus("JSON 저장 실패: ${e.message}")
+        }
+    }
+
+    private fun captureCalibration(frame: TofGridFrame?) {
+        val session = calibrationSession ?: return
+        if (frame == null || frame.receivedAt <= calibrationLastAt) return
+        fun raw(grid: TofGrid) = org.json.JSONObject().apply {
+            put("age_ms", grid.ageAtReceiptMs)
+            put("mm", org.json.JSONArray(grid.mm.map { it ?: org.json.JSONObject.NULL }))
+            put("status", org.json.JSONArray(grid.status.map { it ?: org.json.JSONObject.NULL }))
+        }
+        calibrationLastAt = frame.receivedAt
+        calibrationFrames.put(org.json.JSONObject().apply {
+            put("received_elapsed_ms", frame.receivedAt)
+            put("a", raw(frame.left))
+            put("b", raw(frame.right))
+        })
+        calibrationStatus("수집 중 ${calibrationFrames.length()}/20")
+        if (calibrationFrames.length() >= 20) {
+            calibrationResult = session.toString(2)
+            calibrationSession = null
+            calibrationStatus("20프레임 수집 완료 · JSON 저장 버튼 사용")
+        }
+    }
+
     private fun setupFullTest() {
         val button = findViewById<Button>(R.id.full_test_toggle)
         val panel = findViewById<LinearLayout>(R.id.full_test_blocks)
@@ -397,9 +590,7 @@ class DeveloperActivity : Activity() {
         if (usbMode && recent(lastSensorAt, 1500)) stages.add("receive")
         if (validGrid) stages.add("tof")
         if (validGrid && validPoints > 0) stages.add("validate")
-        if (validGrid && validPoints > 0 &&
-            findViewById<CheckBox>(R.id.tof_mount_confirm).isChecked &&
-            (radar.enabled || spatial.enabled || selective.enabled)) stages.add("candidate")
+        if (validGrid && debugRisks.any { now - it.observedAtMs in 0..750 }) stages.add("candidate")
         if (usbMode && recent(lastJpegAt, 1500)) stages.add("jpeg")
         if (recent(lastDetectionAt, 1500)) stages.add("yolo")
         if (recent(lastSpeechAt, 2500)) stages.add("tts")
@@ -411,9 +602,15 @@ class DeveloperActivity : Activity() {
     private val gridFreshness=object:Runnable {
         override fun run() {
             if(!foreground)return
+            if (calibrationSession != null && android.os.SystemClock.elapsedRealtime() >= calibrationDeadline) cancelCalibration("측정 시간 초과")
             if(gridFrame?.let { android.os.SystemClock.elapsedRealtime()-it.receivedAt>1000 }==true) {
-                gridFrame=null; refreshGrid()
+                gridFrame=null; resetDebugRisk(); refreshGrid()
             } else if(gridFrame!=null) refreshGrid()
+            if (usbMode && fusedAt >= 0 && android.os.SystemClock.elapsedRealtime()-fusedAt > 750) {
+                fusedRisks = emptyList()
+                fusedAt = -1L
+                findViewById<TextView>(R.id.video).text = "융합 결과 만료 · 새 영상 대기"
+            }
             if (fullTestEnabled) refreshFullTest()
             window.decorView.postDelayed(this,200)
         }
@@ -441,6 +638,16 @@ class DeveloperActivity : Activity() {
             else findViewById<TextView>(R.id.camera_status).setText(R.string.phone_permission)
         }
     }
+    private fun saveOrientation() {
+        val a = findViewById<Spinner>(R.id.tof_rotation_a).selectedItemPosition
+        val b = findViewById<Spinner>(R.id.tof_rotation_b).selectedItemPosition
+        if (a !in 0..3 || b !in 0..3) return
+        com.guideeye.app.fusion.TofOrientationSettings(a,
+            findViewById<CheckBox>(R.id.tof_mirror_a).isChecked, b,
+            findViewById<CheckBox>(R.id.tof_mirror_b).isChecked,
+            findViewById<CheckBox>(R.id.tof_overlay_swap).isChecked).save(this)
+    }
+
     private fun mount(left:Boolean)=TofMount(if(left)22.5 else -22.5,0.0,45.0,45.0,
         findViewById<Spinner>(if(left)R.id.tof_rotation_a else R.id.tof_rotation_b).selectedItemPosition.coerceAtLeast(0),
         findViewById<CheckBox>(if(left)R.id.tof_mirror_a else R.id.tof_mirror_b).isChecked)
@@ -463,7 +670,7 @@ class DeveloperActivity : Activity() {
         return cells
     }
 
-    private fun updateGridHeatmap(gridId: Int, readings: List<Int?>?) {
+    private fun updateGridHeatmap(gridId: Int, readings: List<Int?>?, highlights: Map<Int, IndependentTofRiskEngine.Level> = emptyMap()) {
         val grid = findViewById<GridLayout>(gridId)
         // Reuse the 64 views: no allocation on each sensor refresh.
         if (grid.childCount == 0) {
@@ -492,14 +699,73 @@ class DeveloperActivity : Activity() {
             val cell = grid.getChildAt(index) as TextView
             val distance = readings?.getOrNull(index)
             cell.text = distance?.toString() ?: "—"
-            cell.setBackgroundColor(TofGridColorPalette.backgroundColor(distance))
+            val level = highlights[index]
+            if (distance != null && level != null) {
+                cell.background = GradientDrawable().apply {
+                    setColor(TofGridColorPalette.backgroundColor(distance))
+                    setStroke(dp(2), if (level == IndependentTofRiskEngine.Level.DANGER)
+                        Color.RED else Color.YELLOW)
+                }
+            } else cell.setBackgroundColor(TofGridColorPalette.backgroundColor(distance))
             cell.setTextColor(TofGridColorPalette.textColor(distance))
         }
     }
 
+    private fun resetDebugRisk() {
+        debugApproach.reset()
+        debugGate.reset()
+        debugRisks = emptyList()
+        debugWarning = null
+    }
+
+    private fun debugHighlights(sensor: Int, m: TofMount, risks: List<IndependentTofRiskEngine.Risk>): Map<Int, IndependentTofRiskEngine.Level> {
+        val result = mutableMapOf<Int, IndependentTofRiskEngine.Level>()
+        for (risk in risks.filter { it.sensor == sensor }.asReversed()) {
+            for (zone in risk.zones) {
+                var row = zone / 8
+                var col = zone % 8
+                repeat(m.quarterTurns) {
+                    val oldRow = row
+                    row = col
+                    col = 7 - oldRow
+                }
+                if (m.mirrorColumns) col = 7 - col
+                result[row * 8 + col] = risk.level
+            }
+        }
+        return result
+    }
+
+    private fun renderDebugRisk(risks: List<IndependentTofRiskEngine.Risk>, now: Long) {
+        val lines = risks.mapIndexed { index, risk ->
+            "%d. 센서 %s · %s · %.2fm · %.2fm/s · TTC %.2f초".format(
+                index + 1, if (risk.sensor == 0) "A" else "B", risk.level.name,
+                risk.distanceMm / 1000.0, risk.closingMmPerSecond / 1000.0, risk.ttcSeconds)
+        }
+        val cooldown = debugGate.remainingCooldownMs(now) / 1000.0
+        val candidate = risks.firstOrNull()
+        val warning = debugWarning?.takeIf { now - it.observedAtMs in 0..750 }
+        findViewById<TextView>(R.id.tof_risk_debug).text = buildString {
+            appendLine(if (lines.isEmpty()) "위험 후보 없음 (또는 측정 대기)" else lines.joinToString("\n"))
+            appendLine("최우선 후보: " + (candidate?.let { "센서 " + (if (it.sensor == 0) "A" else "B") + " " + it.level.name } ?: "없음"))
+            appendLine("모의 경고: " + (warning?.level?.name ?: "없음"))
+            append("모의 쿨다운 %.1f초 · 음성 출력 없음".format(cooldown))
+        }
+    }
+
+    private fun refreshTofOverlay() {
+        val a=mount(true); val b=mount(false)
+        findViewById<DetectionPreview>(R.id.camera_preview).setTofOverlay(
+            gridFrame.takeIf { foreground && usbMode && findViewById<CheckBox>(R.id.tof_overlay_enabled).isChecked },
+            a.quarterTurns to a.mirrorColumns, b.quarterTurns to b.mirrorColumns,
+            findViewById<CheckBox>(R.id.tof_overlay_swap).isChecked)
+    }
+
     private fun refreshGrid() {
+        refreshTofOverlay()
         val frame=gridFrame
         if(frame==null) {
+            renderDebugRisk(emptyList(), android.os.SystemClock.elapsedRealtime())
             updateGridHeatmap(R.id.tof_grid_a, null)
             updateGridHeatmap(R.id.tof_grid_b, null)
             findViewById<TextView>(R.id.tof_grid_waiting).visibility = View.VISIBLE
@@ -510,15 +776,21 @@ class DeveloperActivity : Activity() {
         val now=android.os.SystemClock.elapsedRealtime()
         val elapsed=now-frame.receivedAt
         val a=mount(true); val b=mount(false)
-        updateGridHeatmap(R.id.tof_grid_a, orientedGrid(frame.left,a,elapsed))
-        updateGridHeatmap(R.id.tof_grid_b, orientedGrid(frame.right,b,elapsed))
-        if(!findViewById<CheckBox>(R.id.tof_mount_confirm).isChecked || !foreground || !usbMode || (!spatial.enabled && !radar.enabled && !selective.enabled)) {
-            radar.invalidate(); spatial.invalidate(); selective.invalidate(); return
+        val risks = debugRisks.filter { now - it.observedAtMs in 0..750 }
+        renderDebugRisk(risks, now)
+        updateGridHeatmap(R.id.tof_grid_a, orientedGrid(frame.left,a,elapsed), debugHighlights(0,a,risks))
+        updateGridHeatmap(R.id.tof_grid_b, orientedGrid(frame.right,b,elapsed), debugHighlights(1,b,risks))
+        if (selective.enabled && foreground && usbMode) {
+            val swapped = findViewById<CheckBox>(R.id.tof_overlay_swap).isChecked
+            val regions = TofProjection.measuredTargets(frame, a, b, swapped, elapsed)
+            selective.offer(regions, frame.receivedAt)
+        }
+        if(!findViewById<CheckBox>(R.id.tof_mount_confirm).isChecked || !foreground || !usbMode || (!spatial.enabled && !radar.enabled)) {
+            radar.invalidate(); spatial.invalidate(); return
         }
         val candidates=TofProjection.project(frame.left,a,elapsed).map { SpatialTarget("A",it,frame.receivedAt+1000-frame.left.ageAtReceiptMs) } +
             TofProjection.project(frame.right,b,elapsed).map { SpatialTarget("B",it,frame.receivedAt+1000-frame.right.ageAtReceiptMs) }
         if(radar.enabled)radar.offer(candidates)
-        if (selective.enabled) selective.offer(candidates, frame.receivedAt)
         val chosen=if(spatial.enabled)spatialSelector.select(candidates) else null
         spatial.offer(chosen)
         findViewById<TextView>(R.id.tof_spatial_target).text=chosen?.let {
@@ -526,7 +798,8 @@ class DeveloperActivity : Activity() {
         } ?: getString(R.string.distance_tone_no_target)
     }
     private fun clearUsbDistances() {
-        gridFrame=null; radar.invalidate(); spatial.invalidate(); selective.invalidate(); spatialSelector.reset()
+        cancelCalibration("USB 데이터 중단 · 측정 취소")
+        gridFrame=null; resetDebugRisk(); renderDebugRisk(emptyList(), android.os.SystemClock.elapsedRealtime()); radar.invalidate(); spatial.invalidate(); selective.invalidate(); spatialSelector.reset()
         updateGridHeatmap(R.id.tof_grid_a, null)
         updateGridHeatmap(R.id.tof_grid_b, null)
         findViewById<TextView>(R.id.tof_grid_waiting).visibility = View.VISIBLE
@@ -536,7 +809,12 @@ class DeveloperActivity : Activity() {
         findViewById<TextView>(R.id.right_distance).setText(R.string.usb_right_waiting)
     }
     private fun updateMode() {
+        resetFusion()
+        cancelCalibration("모드 변경 · 측정 취소")
+        resetDebugRisk()
+        gridFrame = null
         selective.stop()
+        refreshGrid()
         radar.stop(); spatial.stop(); spatialSelector.reset()
         distanceTone.stop()
         distances.stop()
@@ -566,6 +844,6 @@ class DeveloperActivity : Activity() {
         outState.putBoolean("mockEnabled", mockEnabled)
         super.onSaveInstanceState(outState)
     }
-    override fun onStop() { foreground = false; selective.stop(); window.decorView.removeCallbacks(gridFreshness); radar.stop(); spatial.stop(); hrtf.stop(); distanceTone.stop(); phone.stop(); distances.stop(); usb.stop(); vision.stop(); findViewById<DetectionPreview>(R.id.camera_preview).clear(); findViewById<TextView>(R.id.camera_status).setText(R.string.external_disconnected); findViewById<TextView>(R.id.video).setText(R.string.video_placeholder); speech.stop(); super.onStop() }
-    override fun onDestroy() { radar.close(); selective.close(); spatial.close(); hrtf.close(); distanceTone.stop(); phone.close(); usb.close(); vision.close(); speech.close(); super.onDestroy() }
+    override fun onStop() { saveOrientation(); cancelCalibration("화면 종료 · 측정 취소"); foreground = false; selective.stop(); measuredTest.stop(); resetFusion(); resetDebugRisk(); gridFrame = null; window.decorView.removeCallbacks(gridFreshness); radar.stop(); spatial.stop(); hrtf.stop(); distanceTone.stop(); phone.stop(); distances.stop(); usb.stop(); vision.stop(); findViewById<DetectionPreview>(R.id.camera_preview).clear(); findViewById<TextView>(R.id.camera_status).setText(R.string.external_disconnected); findViewById<TextView>(R.id.video).setText(R.string.video_placeholder); speech.stop(); super.onStop() }
+    override fun onDestroy() { selective.close(); measuredTest.close(); radar.close(); spatial.close(); hrtf.close(); distanceTone.stop(); phone.close(); usb.close(); vision.close(); speech.close(); super.onDestroy() }
 }
