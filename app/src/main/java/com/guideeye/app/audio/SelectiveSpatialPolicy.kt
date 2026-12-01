@@ -14,19 +14,19 @@ internal enum class DistanceNote(val frequencyHz: Double) {
 
         fun forRange(mm: Int, previous: DistanceNote?): DistanceNote {
             val near = when (previous) {
-                DO -> NEAR_MM + HYSTERESIS_MM
-                MI, SOL -> NEAR_MM - HYSTERESIS_MM
+                SOL -> NEAR_MM + HYSTERESIS_MM
+                MI, DO -> NEAR_MM - HYSTERESIS_MM
                 null -> NEAR_MM
             }
             val far = when (previous) {
-                SOL -> FAR_MM - HYSTERESIS_MM
-                DO, MI -> FAR_MM + HYSTERESIS_MM
+                DO -> FAR_MM - HYSTERESIS_MM
+                SOL, MI -> FAR_MM + HYSTERESIS_MM
                 null -> FAR_MM
             }
             return when {
-                mm <= near -> DO
+                mm <= near -> SOL
                 mm <= far -> MI
-                else -> SOL
+                else -> DO
             }
         }
     }
@@ -117,16 +117,19 @@ internal class SelectiveSweep {
     private var pending = ArrayDeque<Cue>()
     private var availableAt = 0L
 
-    fun next(regions: List<SelectiveSpatialPolicy.Region>, now: Long, ready: (Int) -> Boolean):
-        SelectiveSpatialPolicy.Region? {
+    fun next(regions: List<SelectiveSpatialPolicy.Region>, now: Long,
+             onStart: () -> Unit = {}, ready: (Int) -> Boolean): SelectiveSpatialPolicy.Region? {
         if (now < availableAt) return null
         val fresh = regions.filter { it.validUntil >= now }.associateBy { it.id }
         val previousStart = startedAt
         if (previousStart == null || (pending.isEmpty() && now >= previousStart + SWEEP_MS)) {
             startedAt = now
             pending = ArrayDeque(fresh.values.sortedByDescending { it.azimuth }.map {
-                Cue(it.id, now + ((50.0 - it.azimuth.coerceIn(-50.0, 50.0)) * SWEEP_MS / 100).roundToLong())
+                Cue(it.id, now + ((LEFT_EDGE_DEGREES - it.azimuth.coerceIn(-LEFT_EDGE_DEGREES, LEFT_EDGE_DEGREES)) *
+                    SWEEP_MS / (2 * LEFT_EDGE_DEGREES)).roundToLong())
             })
+            if (fresh.isNotEmpty()) onStart()
+            if (now < availableAt) return null
         }
         while (pending.isNotEmpty()) {
             val cue = pending.first()
@@ -158,5 +161,6 @@ internal class SelectiveSweep {
 
     companion object {
         const val SWEEP_MS = 1000L
+        const val LEFT_EDGE_DEGREES = 50.0
     }
 }

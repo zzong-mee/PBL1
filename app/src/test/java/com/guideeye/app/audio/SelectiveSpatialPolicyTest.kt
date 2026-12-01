@@ -50,6 +50,25 @@ class SelectiveSpatialPolicyTest {
         assertEquals(at(50.0), sweep.next(regions, 1080) { true })
     }
 
+    @Test fun startCuePlaysOncePerSweepAndPrecedesTheLeftmostNote() {
+        val regions = SelectiveSpatialPolicy().select(listOf(cell(0, 500, 50.0)), 0, 0, 1)
+        val sweep = SelectiveSweep()
+        var starts = 0
+        fun next(now: Long) = sweep.next(regions, now, onStart = {
+            starts++
+            sweep.played(now, 65)
+        }) { true }
+        assertNull(next(0))
+        assertEquals(1, starts)
+        assertNull(next(64))
+        assertEquals(regions.single(), next(65))
+        assertNull(next(999))
+        assertEquals(1, starts)
+        assertNull(next(1000))
+        assertEquals(2, starts)
+        assertEquals(regions.single(), next(1065))
+    }
+
     @Test fun discardsExpiredCuesBeforePlayback() {
         val regions = SelectiveSpatialPolicy().select(
             listOf(cell(0, 500, 20.0, until = 100), cell(7, 800, -25.0)), 0, 0, 5)
@@ -76,11 +95,11 @@ class SelectiveSpatialPolicyTest {
         assertTrue(TofProjection.measuredTargets(frame, mount, mount, false, 971).isEmpty())
     }
 
-    @Test fun nearerRegionsUseLowerNotesAtTheNominalBoundaries() {
+    @Test fun nearerRegionsUseHigherNotesAtTheNominalBoundaries() {
         val policy = SelectiveSpatialPolicy()
         val regions = policy.select(listOf(cell(0, 700, 20.0), cell(3, 1400, 0.0),
             cell(7, 1401, -20.0)), 10, 10, 5)
-        assertEquals(listOf(DistanceNote.DO, DistanceNote.MI, DistanceNote.SOL),
+        assertEquals(listOf(DistanceNote.SOL, DistanceNote.MI, DistanceNote.DO),
             regions.sortedBy { it.rangeMm }.map { it.note })
     }
 
@@ -88,15 +107,15 @@ class SelectiveSpatialPolicyTest {
         val policy = SelectiveSpatialPolicy()
         fun note(mm: Int, time: Long) =
             policy.select(listOf(cell(0, mm, 20.0)), time, time, 1).single().note
-        assertEquals(DistanceNote.DO, note(700, 10))
-        assertEquals(DistanceNote.DO, note(740, 20))
+        assertEquals(DistanceNote.SOL, note(700, 10))
+        assertEquals(DistanceNote.SOL, note(740, 20))
         assertEquals(DistanceNote.MI, note(751, 30))
         assertEquals(DistanceNote.MI, note(675, 40))
-        assertEquals(DistanceNote.DO, note(650, 50))
+        assertEquals(DistanceNote.SOL, note(650, 50))
         assertEquals(DistanceNote.MI, note(1400, 60))
         assertEquals(DistanceNote.MI, note(1440, 70))
-        assertEquals(DistanceNote.SOL, note(1451, 80))
-        assertEquals(DistanceNote.SOL, note(1370, 90))
+        assertEquals(DistanceNote.DO, note(1451, 80))
+        assertEquals(DistanceNote.DO, note(1370, 90))
         assertEquals(DistanceNote.MI, note(1350, 100))
     }
 
