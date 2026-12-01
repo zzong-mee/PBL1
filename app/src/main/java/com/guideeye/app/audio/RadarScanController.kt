@@ -7,7 +7,8 @@ import com.guideeye.app.R
 import java.util.concurrent.Executors
 
 /** Fixed scan timeline. Missing/expired/render-late cells are silent, never replayed as a burst. */
-class RadarScanController(context:Context,private val status:(Int,Int,Int)->Unit) {
+class RadarScanController(context: Context, private val selective: Boolean = false,
+    private val status: (Int, Int, Int) -> Unit) {
     private val main=Handler(Looper.getMainLooper())
     private val worker=Executors.newSingleThreadExecutor()
     private val manager=context.getSystemService(AudioManager::class.java)
@@ -17,6 +18,11 @@ class RadarScanController(context:Context,private val status:(Int,Int,Int)->Unit
     private var closed=false
     private var token=0
     private var points=emptyList<SpatialTarget>()
+    private val selection = SelectiveSpatialPolicy()
+    private val schedule = SelectiveClickSchedule()
+    private var regions = emptyList<SelectiveSpatialPolicy.Region>()
+    private var directions = emptyMap<Int, Int>()
+    private var playingRegion: Int? = null
     private val cache=linkedMapOf<Int,ShortArray>()
     private val requested=mutableSetOf<Int>()
     private var track:AudioTrack?=null
@@ -40,12 +46,19 @@ class RadarScanController(context:Context,private val status:(Int,Int,Int)->Unit
         }
     }
     fun setLimit(value:Int){require(value in listOf(1,3,5,16));limit=value}
-    fun offer(values:List<SpatialTarget>){
+    fun offer(values:List<SpatialTarget>, receivedAt: Long = 0L){
         if(!enabled)return
         points=values.filter{it.validUntil>=SystemClock.elapsedRealtime()}
         val engine=bank ?: return
-        val wanted=RadarScanPolicy.candidates(points,SystemClock.elapsedRealtime()).values
-            .map{engine.nearest(it.point.azimuthDegrees,it.point.elevationDegrees)}.toSet()
+        val now = SystemClock.elapsedRealtime()
+        val wanted = if (selective) {
+            regions = selection.select(points, receivedAt, now, limit)
+            schedule.retain(regions)
+            directions = regions.associate { it.id to engine.nearest(it.azimuth, it.elevation) }
+            if (playingRegion !in directions) silence()
+            directions.values.toSet()
+        } else RadarScanPolicy.candidates(points, now).values
+            .map { engine.nearest(it.point.azimuthDegrees, it.point.elevationDegrees) }.toSet()
         val generation=token
         for(index in wanted) if(index !in cache && requested.add(index)) {
             worker.execute {
@@ -62,8 +75,17 @@ class RadarScanController(context:Context,private val status:(Int,Int,Int)->Unit
             }
         }
     }
+    private fun silence() {
+        runCatching { track?.stop() }
+        playingRegion = null
+    }
     fun invalidate(){
-        points=emptyList();plan=emptySet();runCatching{track?.stop()}
+        points=emptyList();plan=emptySet()
+        selection.reset()
+        schedule.reset()
+        regions = emptyList()
+        directions = emptyMap()
+        silence()
         if(enabled)status(R.string.radar_waiting,0,0)
     }
     fun start(){
@@ -94,6 +116,17 @@ class RadarScanController(context:Context,private val status:(Int,Int,Int)->Unit
         override fun run(){
             if(!enabled || closed)return
             val up=SystemClock.uptimeMillis();val now=SystemClock.elapsedRealtime()
+            if (selective) {
+                try {
+                    playSelective(now)
+                } catch (e: Exception) {
+                    android.util.Log.e("ThirdEyeAudio", "Selective playback failed", e)
+                    stop(R.string.hrtf_error)
+                    return
+                }
+                main.postDelayed(this, 10)
+                return
+            }
             val position=RadarScanPolicy.position(origin,up) ?: return
             if(position.cycle!=cycle){
                 cycle=position.cycle;slot=-1;played=0
@@ -117,6 +150,25 @@ class RadarScanController(context:Context,private val status:(Int,Int,Int)->Unit
                 announced=cycle;lastPlayed=played
             }
             main.postAtTime(this,RadarScanPolicy.nextBoundary(origin,SystemClock.uptimeMillis()))
+        }
+    }
+    private fun playSelective(now: Long) {
+        val fresh = regions.filter { it.validUntil >= now }
+        if (playingRegion != null && fresh.none { it.id == playingRegion }) silence()
+        val next = schedule.next(fresh, now) { id -> directions[id] in cache }
+        if (next != null) {
+            val samples = cache.getValue(directions.getValue(next.id))
+            play(samples, DistanceBeepPolicy.signal(next.rangeMm, null, 0)!!.gain)
+            playingRegion = next.id
+            val durationMs = (samples.size / 2 * 1000L + 44099) / 44100
+            schedule.played(next.id, SystemClock.elapsedRealtime(), durationMs + 10)
+            played++
+        }
+        val code = if (fresh.isEmpty()) R.string.radar_waiting else R.string.selective_active
+        if (fresh.size != slot || played != lastPlayed) {
+            status(code, fresh.size, played)
+            slot = fresh.size
+            lastPlayed = played
         }
     }
     fun stop(code:Int=R.string.radar_stopped){
