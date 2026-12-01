@@ -28,6 +28,8 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     private var warningEndsAt = 0L
     private var directions = emptyMap<Int, Sound>()
     private var sweepStartSound: Sound? = null
+    private var lowSounds = emptyMap<Int, Sound>()
+    private var sweepFrameValidUntil = -1L
     private var playingRegion: Int? = null
     private val cache = linkedMapOf<Sound, ShortArray>()
     private val requested = mutableSetOf<Sound>()
@@ -71,7 +73,17 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
             prepare(engine, start)
             val selected = selection.select(points.filter { it.point.rangeMm <= maximumRangeMm },
                 receivedAt, now, limit)
-            regions = selection.fillUnmeasuredDirections(selected, points, now, missingValidUntil, limit)
+            sweepFrameValidUntil = missingValidUntil
+            regions = selection.fillSweepSlots(selected, points, now, missingValidUntil, limit)
+            if (missingValidUntil >= now) {
+                if (lowSounds.size != limit) {
+                    lowSounds = (0 until limit).associate { sector ->
+                        val cue = selection.lowCue(sector, limit, missingValidUntil)
+                        cue.id to Sound(engine.nearest(cue.azimuth, cue.elevation), cue.note)
+                    }
+                }
+                lowSounds.values.forEach { prepare(engine, it) }
+            }
             directions = regions.associate { it.id to Sound(engine.nearest(it.azimuth, it.elevation), it.note) }
             if (playingRegion != null && playingRegion !in directions) silence()
             directions.values.toSet()
@@ -124,6 +136,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         warningEndsAt = 0L
         regions = emptyList()
         directions = emptyMap()
+        sweepFrameValidUntil = -1L
         silence()
         if(enabled)status(R.string.radar_waiting,0,0)
     }
@@ -209,15 +222,22 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         val fresh = regions.filter { it.validUntil >= now }
         if (playingRegion != null && fresh.none { it.id == playingRegion }) silence()
         val startSamples = cache[sweepStartSound]
-        val next = if (startSamples == null) null else schedule.next(fresh, now, onStart = {
-            play(startSamples, 0.45f)
-            playingRegion = null
-            schedule.played(SystemClock.elapsedRealtime(), durationMs(startSamples) + 35)
-        }) { id -> directions[id] in cache }
+        val fillSlots = now <= sweepFrameValidUntil
+        fun soundFor(region: SelectiveSpatialPolicy.Region) =
+            if (region.note == DistanceNote.LOW_SOL) lowSounds[region.id] else directions[region.id]
+        val next = if (startSamples == null || (fillSlots && lowSounds.values.any { it !in cache })) null
+            else schedule.next(fresh, now, onStart = {
+                play(startSamples, 0.45f)
+                playingRegion = null
+                schedule.played(SystemClock.elapsedRealtime(), durationMs(startSamples) + 35)
+            }, fallback = { planned ->
+                if (fillSlots) selection.lowCue(selection.sector(planned.azimuth, limit), limit, sweepFrameValidUntil)
+                else null
+            }) { soundFor(it) in cache }
         if (next != null) {
-            val samples = cache.getValue(directions.getValue(next.id))
+            val samples = cache.getValue(checkNotNull(soundFor(next)))
             play(samples, 1f)
-            playingRegion = next.id
+            playingRegion = next.id.takeUnless { next.note == DistanceNote.LOW_SOL }
             schedule.played(SystemClock.elapsedRealtime(), durationMs(samples) + 50)
             played++
         }

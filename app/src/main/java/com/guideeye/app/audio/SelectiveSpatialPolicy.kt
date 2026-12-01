@@ -99,21 +99,27 @@ internal class SelectiveSpatialPolicy {
         return selected
     }
 
-    fun fillUnmeasuredDirections(selected: List<Region>, points: List<SpatialTarget>,
-                                 now: Long, frameValidUntil: Long, limit: Int): List<Region> {
+    fun fillSweepSlots(selected: List<Region>, points: List<SpatialTarget>,
+                       now: Long, frameValidUntil: Long, limit: Int): List<Region> {
         if (frameValidUntil < now || selected.size >= limit) return selected
-        val edge = SelectiveSweep.LEFT_EDGE_DEGREES
-        val width = 2 * edge / limit
-        fun sector(azimuth: Double) = ((edge - azimuth) / width).toInt().coerceIn(0, limit - 1)
-        val measured = points.asSequence().filter { it.validUntil >= now }
-            .map { sector(it.point.azimuthDegrees) }.toSet()
-        val occupied = measured + selected.map { sector(it.azimuth) }
-        val missing = (0 until limit).asSequence().filter { it !in occupied }
-            .take(limit - selected.size).map {
-                Region(-1 - it, emptyList(), 0, edge - width * (it + .5), 0.0,
-                    frameValidUntil, 0, DistanceNote.LOW_SOL)
-            }
+        val measured = points.filter { it.validUntil >= now }.map { sector(it.point.azimuthDegrees, limit) }.toSet()
+        val occupied = selected.map { sector(it.azimuth, limit) }.toSet()
+        val missing = (0 until limit).filter { it !in occupied }
+            .sortedBy { it in measured }
+            .take(limit - selected.size)
+            .map { lowCue(it, limit, frameValidUntil) }
         return selected + missing
+    }
+
+    fun lowCue(sector: Int, limit: Int, validUntil: Long): Region {
+        val edge = SelectiveSweep.LEFT_EDGE_DEGREES
+        val azimuth = edge - (2 * edge / limit) * (sector + .5)
+        return Region(-1 - sector, emptyList(), 0, azimuth, 0.0, validUntil, 0, DistanceNote.LOW_SOL)
+    }
+
+    fun sector(azimuth: Double, limit: Int): Int {
+        val edge = SelectiveSweep.LEFT_EDGE_DEGREES
+        return ((edge - azimuth) / (2 * edge / limit)).toInt().coerceIn(0, limit - 1)
     }
 
     private fun adjacent(a: SpatialTarget, b: SpatialTarget): Boolean {
@@ -129,20 +135,22 @@ internal class SelectiveSpatialPolicy {
 }
 
 internal class SelectiveSweep {
-    private data class Cue(val id: Int, val at: Long)
+    private data class Cue(val planned: SelectiveSpatialPolicy.Region, val at: Long)
     private var startedAt: Long? = null
     private var pending = ArrayDeque<Cue>()
     private var availableAt = 0L
 
     fun next(regions: List<SelectiveSpatialPolicy.Region>, now: Long,
-             onStart: () -> Unit = {}, ready: (Int) -> Boolean): SelectiveSpatialPolicy.Region? {
+             onStart: () -> Unit = {},
+             fallback: (SelectiveSpatialPolicy.Region) -> SelectiveSpatialPolicy.Region? = { null },
+             ready: (SelectiveSpatialPolicy.Region) -> Boolean): SelectiveSpatialPolicy.Region? {
         if (now < availableAt) return null
         val fresh = regions.filter { it.validUntil >= now }.associateBy { it.id }
         val previousStart = startedAt
         if (previousStart == null || (pending.isEmpty() && now >= previousStart + SWEEP_MS)) {
             startedAt = now
             pending = ArrayDeque(fresh.values.sortedByDescending { it.azimuth }.map {
-                Cue(it.id, now + ((LEFT_EDGE_DEGREES - it.azimuth.coerceIn(-LEFT_EDGE_DEGREES, LEFT_EDGE_DEGREES)) *
+                Cue(it, now + ((LEFT_EDGE_DEGREES - it.azimuth.coerceIn(-LEFT_EDGE_DEGREES, LEFT_EDGE_DEGREES)) *
                     SWEEP_MS / (2 * LEFT_EDGE_DEGREES)).roundToLong())
             })
             if (fresh.isNotEmpty()) onStart()
@@ -150,13 +158,14 @@ internal class SelectiveSweep {
         }
         while (pending.isNotEmpty()) {
             val cue = pending.first()
-            val region = fresh[cue.id]
-            if (region == null) {
+            val live = fresh[cue.planned.id]
+            if (live == null && fallback(cue.planned) == null) {
                 pending.removeFirst()
                 continue
             }
             if (now < cue.at) return null
-            if (ready(cue.id)) {
+            val region = live?.takeIf(ready) ?: fallback(cue.planned)?.takeIf(ready)
+            if (region != null) {
                 pending.removeFirst()
                 return region
             }

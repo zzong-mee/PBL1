@@ -69,15 +69,30 @@ class SelectiveSpatialPolicyTest {
         assertEquals(regions.single(), next(1065))
     }
 
-    @Test fun missingDirectionsFillOnlyUnmeasuredSectorsWhileFrameIsFresh() {
+    @Test fun freshSweepFillsFiveSlotsEvenWithMeasuredPointsAcrossAllSectors() {
         val policy = SelectiveSpatialPolicy()
-        val points = listOf(cell(0, 800, 40.0), cell(7, 900, -40.0))
-        val selected = policy.select(points, 0, 0, 1)
-        val mixed = policy.fillUnmeasuredDirections(selected, points, 0, 100, 5)
-        assertEquals(listOf(20.0, 0.0, -20.0),
-            mixed.filter { it.note == DistanceNote.LOW_SOL }.map { it.azimuth })
-        assertEquals(selected, policy.fillUnmeasuredDirections(selected, points, 101, 100, 5))
-        assertEquals(5, policy.fillUnmeasuredDirections(emptyList(), emptyList(), 0, 100, 5).size)
+        val points = (0..4).map { cell(it, 800, 40.0 - it * 20) }
+        val selected = policy.select(points, 0, 0, 5)
+        assertEquals(1, selected.size)
+        val mixed = policy.fillSweepSlots(selected, points, 0, 100, 5)
+        assertEquals(5, mixed.size)
+        assertEquals(4, mixed.count { it.note == DistanceNote.LOW_SOL })
+        assertEquals(selected, policy.fillSweepSlots(selected, points, 101, 100, 5))
+        assertEquals(5, policy.fillSweepSlots(emptyList(), emptyList(), 0, 100, 5).size)
+        val four = (0..3).map { selected.single().copy(id = it, azimuth = 40.0 - it * 20) }
+        assertEquals(1, policy.fillSweepSlots(four, points, 0, 100, 5).count { it.note == DistanceNote.LOW_SOL })
+    }
+
+    @Test fun disappearingPlannedRegionPlaysLowNoteAtItsSlot() {
+        val policy = SelectiveSpatialPolicy()
+        val region = policy.select(listOf(cell(0, 500, 0.0)), 0, 0, 1).single()
+        val sweep = SelectiveSweep()
+        assertNull(sweep.next(listOf(region), 0) { true })
+        val replacement = sweep.next(emptyList(), 500, fallback = {
+            policy.lowCue(policy.sector(it.azimuth, 5), 5, 1000)
+        }) { true }
+        assertEquals(DistanceNote.LOW_SOL, replacement?.note)
+        assertEquals(0.0, checkNotNull(replacement).azimuth, 0.001)
     }
 
     @Test fun discardsExpiredCuesBeforePlayback() {
