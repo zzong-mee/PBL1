@@ -69,6 +69,15 @@ class SelectiveSpatialPolicyTest {
         assertEquals(regions.single(), next(1065))
     }
 
+    @Test fun volumeChangesContinuouslyAndGetsQuieterWithDistance() {
+        assertEquals(1f, SweepVolume.gain(1), 0.0001f)
+        assertEquals(1f, SweepVolume.gain(200), 0.0001f)
+        assertEquals(0.158489f, SweepVolume.gain(4000), 0.0001f)
+        assertEquals(SweepVolume.gain(4000), SweepVolume.gain(5000), 0.0001f)
+        assertTrue((200 until 4000).all { SweepVolume.gain(it) > SweepVolume.gain(it + 1) })
+        assertTrue(kotlin.math.abs(SweepVolume.gain(1400) - SweepVolume.gain(1401)) < .001f)
+    }
+
     @Test fun freshSweepFillsFiveSlotsEvenWithMeasuredPointsAcrossAllSectors() {
         val policy = SelectiveSpatialPolicy()
         val points = (0..4).map { cell(it, 800, 40.0 - it * 20) }

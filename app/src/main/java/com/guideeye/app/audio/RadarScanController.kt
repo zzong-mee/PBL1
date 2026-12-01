@@ -22,7 +22,8 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     private val schedule = SelectiveSweep()
     private var maximumRangeMm = 2000
     private var regions = emptyList<SelectiveSpatialPolicy.Region>()
-    private data class Sound(val direction: Int, val note: DistanceNote? = null, val danger: Boolean = false)
+    private data class Sound(val direction: Int, val note: DistanceNote? = null,
+                             val danger: Boolean = false, val durationMs: Int = 20)
     private data class Warning(val sound: Sound, val validUntil: Long)
     private var warning: Warning? = null
     private var warningEndsAt = 0L
@@ -84,7 +85,9 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
                 }
                 lowSounds.values.forEach { prepare(engine, it) }
             }
-            directions = regions.associate { it.id to Sound(engine.nearest(it.azimuth, it.elevation), it.note) }
+            directions = regions.filter { it.note != DistanceNote.LOW_SOL }.associate {
+                it.id to Sound(engine.nearest(it.azimuth, it.elevation), durationMs = 60)
+            }
             if (playingRegion != null && playingRegion !in directions) silence()
             directions.values.toSet()
         } else RadarScanPolicy.candidates(points, now).values
@@ -111,7 +114,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
                     val rendered = when {
                         sound.danger -> engine.renderDanger(sound.direction)
                         sound.note != null -> engine.renderNote(sound.direction, sound.note)
-                        else -> engine.render(sound.direction, 20)
+                        else -> engine.render(sound.direction, sound.durationMs)
                     }
                     main.post {
                         if(!closed && generation==token){
@@ -236,8 +239,9 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
             }) { soundFor(it) in cache }
         if (next != null) {
             val samples = cache.getValue(checkNotNull(soundFor(next)))
-            play(samples, 1f)
-            playingRegion = next.id.takeUnless { next.note == DistanceNote.LOW_SOL }
+            val missing = next.note == DistanceNote.LOW_SOL
+            play(samples, if (missing) 0.30f else SweepVolume.gain(next.rangeMm))
+            playingRegion = next.id.takeUnless { missing }
             schedule.played(SystemClock.elapsedRealtime(), durationMs(samples) + 50)
             played++
         }

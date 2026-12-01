@@ -66,7 +66,7 @@
     <string name="operation_waiting">중앙 물체 인식 준비 중</string>
     <string name="home_status_label">현재 상태</string>
     <string name="listen_howto">사용 방법 듣기</string>
-    <string name="home_howto_message">중앙의 큰 버튼은 중앙 물체 듣기입니다. 버튼에 손가락을 대면 이름과 진동을 안내하고, 손을 떼면 실행합니다. 취소하려면 버튼 밖으로 손가락을 옮긴 뒤 떼세요. 아래 버튼은 일시정지와 다시 시작, 사용 방법 듣기입니다. 짧은 시작음 뒤 왼쪽부터 주변 영역을 안내합니다. 솔은 팔 한 길이 이내, 미는 팔 두 길이 이내, 도는 그보다 먼 거리입니다. 낮은 솔은 스캔에서 거리음이 비어 있는 자리를 채우는 소리입니다. 위험이 감지되면 해당 방향에서 삐빅 소리가 납니다.</string>
+    <string name="home_howto_message">중앙의 큰 버튼은 중앙 물체 듣기입니다. 버튼에 손가락을 대면 이름과 진동을 안내하고, 손을 떼면 실행합니다. 취소하려면 버튼 밖으로 손가락을 옮긴 뒤 떼세요. 아래 버튼은 일시정지와 다시 시작, 사용 방법 듣기입니다. 짧은 시작음 뒤 왼쪽부터 주변 영역을 안내합니다. 가까운 장애물 소리는 크고, 멀수록 작습니다. 낮은 솔은 거리음이 비어 있는 자리의 표시음입니다. 위험이 감지되면 해당 방향에서 삐빅 소리가 납니다.</string>
     <string name="operation_paused">일시정지됨</string>
     <string name="central_object_paused">일시정지 상태입니다. 다시 시작 버튼을 눌러 일시정지를 해제해주세요.</string>
     <string name="operation_paused_message">일시정지했습니다.</string>
@@ -163,7 +163,7 @@
     <string name="radar_active">1초 스캔 · 이번 주기 선택 %1$d방향 / 현재까지 재생 %2$d방향</string>
     <string name="radar_stopped">좌→우 스캔 정지</string>
     <string name="selective_heading">선택형 장애물 방향음</string>
-    <string name="selective_help">장착을 확인한 뒤 유선 스테레오 이어폰으로 시험하세요. 1초 동안 왼쪽에서 오른쪽으로 훑으며 장애물 영역의 중심에서 음을 한 번 재생합니다. 왼쪽의 짧은 시작음으로 새 스캔을 알립니다. 가까우면 솔(70cm 이하), 중간은 미(1.4m 이하), 멀면 도입니다.</string>
+    <string name="selective_help">장착을 확인한 뒤 유선 스테레오 이어폰으로 시험하세요. 1초 동안 왼쪽에서 오른쪽으로 훑으며 장애물 영역의 중심에서 음을 한 번 재생합니다. 왼쪽의 짧은 시작음으로 새 스캔을 알립니다. 같은 소리를 가까울수록 크게, 멀수록 작게 재생합니다.</string>
     <string name="selective_mount_confirm">카메라 오버레이에서 센서 A/B 배치와 격자의 좌우·상하 방향을 확인했습니다.</string>
     <string name="selective_limit">최대 안내 영역 수</string>
     <string name="selective_range_label">최대 안내 거리</string>

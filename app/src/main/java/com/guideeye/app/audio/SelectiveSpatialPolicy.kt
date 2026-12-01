@@ -3,6 +3,7 @@ package com.guideeye.app.audio
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToLong
+import kotlin.math.pow
 
 internal enum class DistanceNote(val frequencyHz: Double) {
     DO(523.251), MI(659.255), SOL(783.991), LOW_SOL(391.995);
@@ -29,6 +30,14 @@ internal enum class DistanceNote(val frequencyHz: Double) {
                 else -> DO
             }
         }
+    }
+}
+
+internal object SweepVolume {
+    fun gain(rangeMm: Int): Float {
+        val fraction = (rangeMm.coerceIn(200, 4000) - 200) / 3800.0
+        // Linear in decibels, giving a continuous perceived drop without a silent far end.
+        return 10.0.pow(-16.0 * fraction / 20.0).toFloat()
     }
 }
 
