@@ -32,26 +32,31 @@ class SelectiveSpatialPolicyTest {
         assertTrue(policy.select(points, 40, 3001, 5).isEmpty())
     }
 
-    @Test fun intervalsAreIndependentAndOldestDueClickGetsTheNextSlot() {
-        assertEquals(180L, SelectiveSpatialPolicy.intervalMs(1))
-        assertEquals(180L, SelectiveSpatialPolicy.intervalMs(200))
-        assertEquals(690L, SelectiveSpatialPolicy.intervalMs(2100))
-        assertEquals(1200L, SelectiveSpatialPolicy.intervalMs(4000))
+    @Test fun sweepsLeftToRightOnceInOneSecondAndSerializesNearbyCues() {
+        val regions = SelectiveSpatialPolicy().select(listOf(
+            cell(0, 600, 50.0), cell(3, 500, 49.0), cell(7, 300, -50.0)
+        ), 0, 0, 5)
+        fun at(angle: Double) = regions.single { it.azimuth == angle }
+        val sweep = SelectiveSweep()
+        assertEquals(at(50.0), sweep.next(regions, 0) { true })
+        sweep.played(0, 80)
+        assertNull(sweep.next(regions, 79) { true })
+        assertEquals(at(49.0), sweep.next(regions, 80) { true })
+        sweep.played(80, 80)
+        assertNull(sweep.next(regions, 999) { true })
+        assertEquals(at(-50.0), sweep.next(regions, 1000) { true })
+        sweep.played(1000, 80)
+        assertNull(sweep.next(regions, 1079) { true })
+        assertEquals(at(50.0), sweep.next(regions, 1080) { true })
+    }
 
+    @Test fun discardsExpiredCuesBeforePlayback() {
         val regions = SelectiveSpatialPolicy().select(
-            listOf(cell(0, 200, 30.0), cell(7, 4000, -10.0)), 0, 0, 2)
-        val (near, far) = regions
-        val schedule = SelectiveClickSchedule()
-        assertEquals(near, schedule.next(regions, 0) { true })
-        schedule.played(near.id, 0, 50)
-        assertNull(schedule.next(regions, 49) { true })
-        assertEquals(far, schedule.next(regions, 50) { true })
-        schedule.played(far.id, 50, 50)
-        assertNull(schedule.next(regions, 179) { true })
-        assertEquals(near, schedule.next(regions, 180) { true })
-        schedule.played(near.id, 1100, 50)
-        assertEquals(far, schedule.next(regions, 1280) { true })
-        assertNull(schedule.next(regions, 3001) { true })
+            listOf(cell(0, 500, 20.0, until = 100), cell(7, 800, -25.0)), 0, 0, 5)
+        val sweep = SelectiveSweep()
+        assertNull(sweep.next(regions, 0) { true })
+        assertNull(sweep.next(regions, 300) { true })
+        assertEquals(-25.0, sweep.next(regions, 750) { true }!!.azimuth, 0.001)
     }
 
     @Test fun measuredDirectionUsesOverlayMountSwapAndFreshness() {

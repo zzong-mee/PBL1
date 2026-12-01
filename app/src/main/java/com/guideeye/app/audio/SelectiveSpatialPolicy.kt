@@ -79,37 +79,54 @@ internal class SelectiveSpatialPolicy {
             a.point.elevationDegrees - b.point.elevationDegrees) <= 7.0
     }
 
-    companion object {
-        fun intervalMs(rangeMm: Int): Long =
-            (180.0 + (rangeMm.coerceIn(200, 4000) - 200) * (1020.0 / 3800)).roundToLong()
-    }
 }
 
-internal class SelectiveClickSchedule {
-    private val lastPlayed = mutableMapOf<Int, Long>()
+internal class SelectiveSweep {
+    private data class Cue(val id: Int, val at: Long)
+    private var startedAt: Long? = null
+    private var pending = ArrayDeque<Cue>()
     private var availableAt = 0L
-
-    fun retain(regions: List<SelectiveSpatialPolicy.Region>) {
-        lastPlayed.keys.retainAll(regions.map { it.id }.toSet())
-    }
 
     fun next(regions: List<SelectiveSpatialPolicy.Region>, now: Long, ready: (Int) -> Boolean):
         SelectiveSpatialPolicy.Region? {
         if (now < availableAt) return null
-        return regions.asSequence()
-            .filter { it.validUntil >= now && ready(it.id) }
-            .map { it to (lastPlayed[it.id]?.plus(SelectiveSpatialPolicy.intervalMs(it.rangeMm)) ?: now) }
-            .filter { (_, due) -> due <= now }
-            .minByOrNull { (_, due) -> due }?.first
+        val fresh = regions.filter { it.validUntil >= now }.associateBy { it.id }
+        val previousStart = startedAt
+        if (previousStart == null || (pending.isEmpty() && now >= previousStart + SWEEP_MS)) {
+            startedAt = now
+            pending = ArrayDeque(fresh.values.sortedByDescending { it.azimuth }.map {
+                Cue(it.id, now + ((50.0 - it.azimuth.coerceIn(-50.0, 50.0)) * SWEEP_MS / 100).roundToLong())
+            })
+        }
+        while (pending.isNotEmpty()) {
+            val cue = pending.first()
+            val region = fresh[cue.id]
+            if (region == null) {
+                pending.removeFirst()
+                continue
+            }
+            if (now < cue.at) return null
+            if (ready(cue.id)) {
+                pending.removeFirst()
+                return region
+            }
+            if (now < checkNotNull(startedAt) + SWEEP_MS) return null
+            pending.removeFirst()
+        }
+        return null
     }
 
-    fun played(id: Int, now: Long, durationMs: Long) {
-        lastPlayed[id] = now
-        availableAt = now + durationMs
+    fun played(now: Long, spacingMs: Long) {
+        availableAt = now + spacingMs
     }
 
     fun reset() {
-        lastPlayed.clear()
+        startedAt = null
+        pending.clear()
         availableAt = 0L
+    }
+
+    companion object {
+        const val SWEEP_MS = 1000L
     }
 }

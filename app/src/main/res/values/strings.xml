@@ -163,9 +163,19 @@
     <string name="radar_active">1초 스캔 · 이번 주기 선택 %1$d방향 / 현재까지 재생 %2$d방향</string>
     <string name="radar_stopped">좌→우 스캔 정지</string>
     <string name="selective_heading">선택형 장애물 방향음</string>
-    <string name="selective_help">장착을 확인한 뒤 유선 스테레오 이어폰으로 시험하세요. ToF 거리 격자로 장애물 영역의 추정 방향과 거리를 소리로 안내합니다.</string>
+    <string name="selective_help">장착을 확인한 뒤 유선 스테레오 이어폰으로 시험하세요. 1초 동안 왼쪽에서 오른쪽으로 훑으며, 거리 기준 안의 장애물 영역마다 중심에서 클릭을 한 번 재생합니다.</string>
     <string name="selective_mount_confirm">카메라 오버레이에서 센서 A/B 배치와 격자의 좌우·상하 방향을 확인했습니다.</string>
     <string name="selective_limit">최대 안내 영역 수</string>
+    <string name="selective_range_label">최대 안내 거리</string>
+    <string-array name="selective_ranges">
+        <item>1 m</item>
+        <item>1.5 m</item>
+        <item>2 m</item>
+        <item>2.5 m</item>
+        <item>3 m</item>
+        <item>3.5 m</item>
+        <item>4 m</item>
+    </string-array>
     <string name="selective_enable">선택형 방향음 켜기</string>
     <string name="selective_disable">선택형 방향음 끄기</string>
     <string name="selective_ready">선택형 방향음 준비 완료 · 장착과 격자 확인 필요</string>

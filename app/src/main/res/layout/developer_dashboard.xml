@@ -108,6 +108,10 @@
                 android:labelFor="@id/selective_limit" android:text="@string/selective_limit" />
             <Spinner android:id="@+id/selective_limit" android:layout_width="match_parent"
                 android:layout_height="64dp" android:saveEnabled="false" />
+            <TextView style="@style/DashboardText" android:labelFor="@id/selective_range"
+                android:text="@string/selective_range_label" />
+            <Spinner android:id="@+id/selective_range" android:layout_width="match_parent"
+                android:layout_height="64dp" android:saveEnabled="false" />
             <Button android:id="@+id/selective_toggle" style="@style/DashboardButton"
                 android:text="@string/selective_enable" />
             <TextView android:id="@+id/selective_status" style="@style/DashboardText"

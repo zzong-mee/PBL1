@@ -191,6 +191,18 @@ class DeveloperActivity : Activity() {
                 override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
         }
+        findViewById<Spinner>(R.id.selective_range).apply {
+            adapter = ArrayAdapter.createFromResource(this@DeveloperActivity, R.array.selective_ranges,
+                android.R.layout.simple_spinner_dropdown_item)
+            setSelection(2)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    selective.setMaximumRange((position + 2) * 500)
+                    if (selective.enabled) refreshGrid()
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
         findViewById<Button>(R.id.selective_toggle).setOnClickListener {
             val status = findViewById<TextView>(R.id.selective_status)
             when {

@@ -19,7 +19,8 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     private var token=0
     private var points=emptyList<SpatialTarget>()
     private val selection = SelectiveSpatialPolicy()
-    private val schedule = SelectiveClickSchedule()
+    private val schedule = SelectiveSweep()
+    private var maximumRangeMm = 2000
     private var regions = emptyList<SelectiveSpatialPolicy.Region>()
     private var directions = emptyMap<Int, Int>()
     private var playingRegion: Int? = null
@@ -45,15 +46,22 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
             }catch(e:Exception){ main.post{if(!closed)status(R.string.hrtf_error,0,0)} }
         }
     }
-    fun setLimit(value:Int){require(value in listOf(1,3,5,16));limit=value}
+    fun setLimit(value: Int) {
+        require(if (selective) value in 1..5 else value in listOf(1, 3, 5, 16))
+        limit = value
+    }
+
+    fun setMaximumRange(mm: Int) {
+        require(mm in 1..4000)
+        maximumRangeMm = mm
+    }
     fun offer(values:List<SpatialTarget>, receivedAt: Long = 0L){
         if(!enabled)return
         points=values.filter{it.validUntil>=SystemClock.elapsedRealtime()}
         val engine=bank ?: return
         val now = SystemClock.elapsedRealtime()
         val wanted = if (selective) {
-            regions = selection.select(points, receivedAt, now, limit)
-            schedule.retain(regions)
+            regions = selection.select(points.filter { it.point.rangeMm <= maximumRangeMm }, receivedAt, now, limit)
             directions = regions.associate { it.id to engine.nearest(it.azimuth, it.elevation) }
             if (playingRegion !in directions) silence()
             directions.values.toSet()
@@ -161,7 +169,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
             play(samples, DistanceBeepPolicy.signal(next.rangeMm, null, 0)!!.gain)
             playingRegion = next.id
             val durationMs = (samples.size / 2 * 1000L + 44099) / 44100
-            schedule.played(next.id, SystemClock.elapsedRealtime(), durationMs + 10)
+            schedule.played(SystemClock.elapsedRealtime(), durationMs + 50)
             played++
         }
         val code = if (fresh.isEmpty()) R.string.radar_waiting else R.string.selective_active
