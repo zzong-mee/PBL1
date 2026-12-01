@@ -50,25 +50,6 @@ class SelectiveSpatialPolicyTest {
         assertEquals(at(50.0), sweep.next(regions, 1080) { true })
     }
 
-    @Test fun startCuePlaysOncePerSweepAndPrecedesTheLeftmostNote() {
-        val regions = SelectiveSpatialPolicy().select(listOf(cell(0, 500, 50.0)), 0, 0, 1)
-        val sweep = SelectiveSweep()
-        var starts = 0
-        fun next(now: Long) = sweep.next(regions, now, onStart = {
-            starts++
-            sweep.played(now, 65)
-        }) { true }
-        assertNull(next(0))
-        assertEquals(1, starts)
-        assertNull(next(64))
-        assertEquals(regions.single(), next(65))
-        assertNull(next(999))
-        assertEquals(1, starts)
-        assertNull(next(1000))
-        assertEquals(2, starts)
-        assertEquals(regions.single(), next(1065))
-    }
-
     @Test fun volumeChangesContinuouslyAndGetsQuieterWithDistance() {
         assertEquals(1f, SweepVolume.gain(1), 0.0001f)
         assertEquals(1f, SweepVolume.gain(200), 0.0001f)
@@ -78,30 +59,18 @@ class SelectiveSpatialPolicyTest {
         assertTrue(kotlin.math.abs(SweepVolume.gain(1400) - SweepVolume.gain(1401)) < .001f)
     }
 
-    @Test fun freshSweepFillsFiveSlotsEvenWithMeasuredPointsAcrossAllSectors() {
-        val policy = SelectiveSpatialPolicy()
-        val points = (0..4).map { cell(it, 800, 40.0 - it * 20) }
-        val selected = policy.select(points, 0, 0, 5)
-        assertEquals(1, selected.size)
-        val mixed = policy.fillSweepSlots(selected, points, 0, 100, 5)
-        assertEquals(5, mixed.size)
-        assertEquals(4, mixed.count { it.note == DistanceNote.LOW_SOL })
-        assertEquals(selected, policy.fillSweepSlots(selected, points, 101, 100, 5))
-        assertEquals(5, policy.fillSweepSlots(emptyList(), emptyList(), 0, 100, 5).size)
-        val four = (0..3).map { selected.single().copy(id = it, azimuth = 40.0 - it * 20) }
-        assertEquals(1, policy.fillSweepSlots(four, points, 0, 100, 5).count { it.note == DistanceNote.LOW_SOL })
-    }
-
-    @Test fun disappearingPlannedRegionPlaysLowNoteAtItsSlot() {
-        val policy = SelectiveSpatialPolicy()
-        val region = policy.select(listOf(cell(0, 500, 0.0)), 0, 0, 1).single()
-        val sweep = SelectiveSweep()
-        assertNull(sweep.next(listOf(region), 0) { true })
-        val replacement = sweep.next(emptyList(), 500, fallback = {
-            policy.lowCue(policy.sector(it.azimuth, 5), 5, 1000)
-        }) { true }
-        assertEquals(DistanceNote.LOW_SOL, replacement?.note)
-        assertEquals(0.0, checkNotNull(replacement).azimuth, 0.001)
+    @Test fun nearestSurfaceSelectsUpToThreeClustersAndUsesTheClosestCellDirection() {
+        val policy = SelectiveSpatialPolicy(nearestSurface = true)
+        val points = listOf(
+            cell(0, 730, 38.0), cell(1, 600, 30.0), cell(3, 1100, 10.0),
+            cell(5, 1500, -10.0), cell(7, 1700, -35.0)
+        )
+        val selected = policy.select(points, 0, 0, 3)
+        assertEquals(listOf(600, 1100, 1500), selected.map { it.rangeMm })
+        assertEquals(2, selected.first().cells.size)
+        assertEquals(30.0, selected.first().azimuth, 0.001)
+        assertEquals(1, policy.select(points.take(2), 1, 1, 3).size)
+        assertTrue(policy.select(emptyList(), 2, 2, 3).isEmpty())
     }
 
     @Test fun discardsExpiredCuesBeforePlayback() {
@@ -128,30 +97,6 @@ class SelectiveSpatialPolicyTest {
         assertTrue(target(false, mount.copy(quarterTurns = 2)).point.elevationDegrees < 0)
         assertEquals(1070L, left.validUntil)
         assertTrue(TofProjection.measuredTargets(frame, mount, mount, false, 971).isEmpty())
-    }
-
-    @Test fun nearerRegionsUseHigherNotesAtTheNominalBoundaries() {
-        val policy = SelectiveSpatialPolicy()
-        val regions = policy.select(listOf(cell(0, 700, 20.0), cell(3, 1400, 0.0),
-            cell(7, 1401, -20.0)), 10, 10, 5)
-        assertEquals(listOf(DistanceNote.SOL, DistanceNote.MI, DistanceNote.DO),
-            regions.sortedBy { it.rangeMm }.map { it.note })
-    }
-
-    @Test fun trackedRegionKeepsItsNoteThroughSmallRangeChanges() {
-        val policy = SelectiveSpatialPolicy()
-        fun note(mm: Int, time: Long) =
-            policy.select(listOf(cell(0, mm, 20.0)), time, time, 1).single().note
-        assertEquals(DistanceNote.SOL, note(700, 10))
-        assertEquals(DistanceNote.SOL, note(740, 20))
-        assertEquals(DistanceNote.MI, note(751, 30))
-        assertEquals(DistanceNote.MI, note(675, 40))
-        assertEquals(DistanceNote.SOL, note(650, 50))
-        assertEquals(DistanceNote.MI, note(1400, 60))
-        assertEquals(DistanceNote.MI, note(1440, 70))
-        assertEquals(DistanceNote.DO, note(1451, 80))
-        assertEquals(DistanceNote.DO, note(1370, 90))
-        assertEquals(DistanceNote.MI, note(1350, 100))
     }
 
     @Test fun sustainedRegionOutranksSlightlyCloserNewRegion() {

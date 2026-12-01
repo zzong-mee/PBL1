@@ -37,9 +37,6 @@ class SpatialHrirBank(bytes: ByteArray) {
     fun render(index: Int, durationMs: Int = 60): ShortArray =
         renderSource(index, if (durationMs == 60) source else HrtfRenderer.noise(44100, durationMs))
 
-    internal fun renderNote(index: Int, note: DistanceNote): ShortArray =
-        renderTone(index, note.frequencyHz, 90)
-
     internal fun renderDanger(index: Int): ShortArray {
         val beep = renderTone(index, 1175.0, 65)
         val gapSamples = (44100 * 55 / 1000) * 2

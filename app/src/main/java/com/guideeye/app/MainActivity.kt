@@ -17,6 +17,8 @@ import com.guideeye.app.speech.KoreanSpeechGuide
 import com.guideeye.app.vision.ExternalVisionController
 import com.guideeye.app.vision.YoloXDetector
 import com.guideeye.app.fusion.ApproachingObjectDanger
+import com.guideeye.app.fusion.IndependentTofRiskEngine
+import com.guideeye.app.fusion.TofApproachTracker
 import android.os.SystemClock
 import com.guideeye.app.fusion.UnifiedWarningGate
 import com.guideeye.app.fusion.ObjectDirection
@@ -40,6 +42,8 @@ class MainActivity : Activity() {
     private var usbState = R.string.usb_idle
     private var cameraStatus = R.string.external_disconnected
     private val warningGate = UnifiedWarningGate()
+    private val approachTracker = TofApproachTracker()
+    private val tofRiskEngine = IndependentTofRiskEngine()
     private var spatialInputUntil = -1L
 
     private var orientation = TofOrientationSettings()
@@ -64,15 +68,15 @@ class MainActivity : Activity() {
             val measurements = ProjectedObjectDistance.estimate(cells)
             val estimates = fusionTracker.update(measurements, candidates.map { it.trackId }.toSet(), received, now)
             fusionAt = received
-            if (spatialAudio.enabled && now <= spatialInputUntil) dispatchWarning(estimates, now)
+            dispatchWarning(cameraDanger(estimates), now)
         } catch (e: Exception) {
             resetFusion()
             android.util.Log.e("ThirdEyeFusion", "Object range tracking failed", e)
         }
     }
 
-    private fun dispatchWarning(estimates: List<ProjectedRangeTracker.Estimate>, now: Long) {
-        val candidates = estimates.filter(ApproachingObjectDanger::isDanger)
+    private fun cameraDanger(estimates: List<ProjectedRangeTracker.Estimate>) =
+        estimates.filter(ApproachingObjectDanger::isDanger)
             .sortedBy { it.ttcSeconds }
             .mapNotNull { estimate ->
                 val measurement = estimate.measurement
@@ -82,6 +86,18 @@ class MainActivity : Activity() {
                 UnifiedWarningGate.Candidate(true, measurement.observedAtMs, "",
                     measurement.trackId, measurement.classId, measurement.sensor, zones, direction)
             }
+    private fun tofDanger(frame: TofGridFrame?, now: Long) =
+        tofRiskEngine.evaluate(approachTracker.update(frame), now)
+            .filter { it.level == IndependentTofRiskEngine.Level.DANGER }
+            .mapNotNull { risk ->
+                val direction = ObjectDirection.fromTof(
+                    risk.sensor, risk.zones, risk.distanceMm.toDouble(), orientation) ?: return@mapNotNull null
+                UnifiedWarningGate.Candidate(true, risk.observedAtMs, "",
+                    sensor = risk.sensor, zones = risk.zones, direction = direction)
+            }
+
+    private fun dispatchWarning(candidates: List<UnifiedWarningGate.Candidate>, now: Long) {
+        if (!spatialAudio.enabled || now > spatialInputUntil) return
         warningGate.offer(candidates, now)?.let { warning ->
             val direction = checkNotNull(warning.direction)
             spatialAudio.warn(-direction.azimuthDegrees, direction.elevationDegrees, warning.observed + 750)
@@ -92,11 +108,11 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         volumeControlStream = AudioManager.STREAM_MUSIC
-        spatialAudio = RadarScanController(this, selective = true) { code, _, _ ->
+        spatialAudio = RadarScanController(this, selective = true, nearestSurface = true) { code, _, _ ->
             if (code == R.string.radar_ready && foreground && !paused) spatialAudio.start()
         }
         spatialAudio.setMaximumRange(4000)
-        spatialAudio.setLimit(5)
+        spatialAudio.setLimit(3)
         introAnnounced = savedInstanceState?.getBoolean("introAnnounced", false) ?: false
         paused = savedInstanceState?.getBoolean("paused", false) ?: false
         updatePauseUi()
@@ -120,17 +136,9 @@ class MainActivity : Activity() {
                     val now = SystemClock.elapsedRealtime()
                     val targets = frame?.let { TofProjection.measuredTargets(it, orientation, now - it.receivedAt) }.orEmpty()
                     spatialInputUntil = targets.maxOfOrNull { it.validUntil } ?: -1L
-                    val frameValidUntil = frame?.let {
-                        listOf(it.left, it.right).mapNotNull { grid ->
-                            grid.ageAtReceiptMs.takeIf { age -> age in 0..1000 }
-                                ?.let { age -> it.receivedAt + 1000 - age }
-                        }.maxOrNull()
-                    }
-                    if (frame == null || frameValidUntil == null || frame.receivedAt > now || frameValidUntil < now) {
-                        spatialAudio.invalidate()
-                    } else {
-                        spatialAudio.offer(targets, frame.receivedAt, missingValidUntil = frameValidUntil)
-                    }
+                    if (frame == null || targets.isEmpty()) spatialAudio.invalidate()
+                    else spatialAudio.offer(targets, frame.receivedAt)
+                    dispatchWarning(tofDanger(frame, now), now)
                 }
             }, onTracks = ::updateFusion)
         speech = KoreanSpeechGuide(this) { status, available ->
@@ -214,6 +222,7 @@ class MainActivity : Activity() {
     private fun resetObstacleState() {
         resetFusion()
         warningGate.reset()
+        approachTracker.reset()
         spatialInputUntil = -1L
         spatialAudio.invalidate()
     }
