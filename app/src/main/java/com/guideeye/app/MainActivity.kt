@@ -16,8 +16,7 @@ import com.guideeye.app.accessibility.ButtonTouchFeedback
 import com.guideeye.app.speech.KoreanSpeechGuide
 import com.guideeye.app.vision.ExternalVisionController
 import com.guideeye.app.vision.YoloXDetector
-import com.guideeye.app.fusion.IndependentTofRiskEngine
-import com.guideeye.app.fusion.TofApproachTracker
+import com.guideeye.app.fusion.ApproachingObjectDanger
 import android.os.SystemClock
 import com.guideeye.app.fusion.UnifiedWarningGate
 import com.guideeye.app.fusion.ObjectDirection
@@ -25,7 +24,6 @@ import com.guideeye.app.fusion.TofOrientationSettings
 import com.guideeye.app.fusion.ProjectedCellAssociator
 import com.guideeye.app.fusion.ProjectedObjectDistance
 import com.guideeye.app.fusion.ProjectedRangeTracker
-import com.guideeye.app.fusion.ProjectedRiskEngine
 import com.guideeye.app.usb.TofGridFrame
 import com.guideeye.app.vision.TwoStageObjectTracker
 
@@ -41,46 +39,17 @@ class MainActivity : Activity() {
     private lateinit var vision: ExternalVisionController
     private var usbState = R.string.usb_idle
     private var cameraStatus = R.string.external_disconnected
-    private val approachTracker = TofApproachTracker()
-    private val tofRiskEngine = IndependentTofRiskEngine()
-    private var tofRisks = emptyList<IndependentTofRiskEngine.Risk>()
     private val warningGate = UnifiedWarningGate()
     private var spatialInputUntil = -1L
-
-    private fun dispatchWarning(now: Long) {
-        if (!foreground || paused || !spatialAudio.enabled || now > spatialInputUntil) return
-        val candidates = tofRisks.filter { it.level == IndependentTofRiskEngine.Level.DANGER }
-            .sortedWith(IndependentTofRiskEngine.warningPriority).map {
-                UnifiedWarningGate.Candidate(true, it.observedAtMs, "",
-                    sensor = it.sensor, zones = it.zones,
-                    direction = ObjectDirection.fromTof(it.sensor, it.zones, it.distanceMm.toDouble(), orientation))
-            } + freshFusionRisks(now).filter {
-                it.level == ProjectedRiskEngine.Level.DANGER &&
-                    (it.estimate == null || now-it.estimate.measurement.observedAtMs in 0..750)
-            }.map {
-                val measurement = it.estimate?.measurement
-                UnifiedWarningGate.Candidate(true, minOf(fusionAt, measurement?.observedAtMs ?: fusionAt), "",
-                    it.trackId, it.classId, measurement?.sensor,
-                    measurement?.supportingZones?.toSet() ?: emptySet(), it.direction)
-            }
-        warningGate.offer(candidates.filter { it.direction != null }, now)?.let { warning ->
-            val direction = checkNotNull(warning.direction)
-            spatialAudio.warn(-direction.azimuthDegrees, direction.elevationDegrees, warning.observed + 750)
-        }
-    }
 
     private var orientation = TofOrientationSettings()
     private var fusionGrid: TofGridFrame? = null
     private val fusionTracker = ProjectedRangeTracker()
-    private val fusionEngine = ProjectedRiskEngine()
-    private var fusionRisks = emptyList<ProjectedRiskEngine.Risk>()
     private var fusionAt = -1L
 
     private fun resetFusion() {
         fusionGrid = null
         fusionTracker.reset()
-        fusionEngine.reset()
-        fusionRisks = emptyList()
         fusionAt = -1L
     }
 
@@ -89,23 +58,35 @@ class MainActivity : Activity() {
         val now = SystemClock.elapsedRealtime()
         if (received !in 0..now || now-received > 750 || received <= fusionAt) return
         try {
+            val candidates = tracks.filter { ApproachingObjectDanger.isCandidate(it.detection.classId) }
             val cells = ProjectedCellAssociator.associate(
-                tracks, fusionGrid, received, now, orientation.orientations, orientation.swap)
+                candidates, fusionGrid, received, now, orientation.orientations, orientation.swap)
             val measurements = ProjectedObjectDistance.estimate(cells)
-            val estimates = fusionTracker.update(measurements, tracks.map { it.trackId }.toSet(), received, now)
-            fusionRisks = fusionEngine.evaluate(tracks, estimates, received, now)
+            val estimates = fusionTracker.update(measurements, candidates.map { it.trackId }.toSet(), received, now)
             fusionAt = received
-            dispatchWarning(now)
-            android.util.Log.d("ThirdEyeFusion", "tracks=${tracks.size}, matched=${estimates.size}, danger=${fusionRisks.count { it.level == ProjectedRiskEngine.Level.DANGER }}, caution=${fusionRisks.count { it.level == ProjectedRiskEngine.Level.CAUTION }}")
+            if (spatialAudio.enabled && now <= spatialInputUntil) dispatchWarning(estimates, now)
         } catch (e: Exception) {
             resetFusion()
-            android.util.Log.e("ThirdEyeFusion", "Experimental fusion failed", e)
+            android.util.Log.e("ThirdEyeFusion", "Object range tracking failed", e)
         }
     }
 
-    private fun freshFusionRisks(now: Long): List<ProjectedRiskEngine.Risk> =
-        if (foreground && !paused && fusionAt >= 0 && now-fusionAt in 0..750)
-            fusionRisks else emptyList()
+    private fun dispatchWarning(estimates: List<ProjectedRangeTracker.Estimate>, now: Long) {
+        val candidates = estimates.filter(ApproachingObjectDanger::isDanger)
+            .sortedBy { it.ttcSeconds }
+            .mapNotNull { estimate ->
+                val measurement = estimate.measurement
+                val zones = measurement.supportingZones.toSet()
+                val direction = ObjectDirection.fromTof(
+                    measurement.sensor, zones, measurement.distanceMm, orientation) ?: return@mapNotNull null
+                UnifiedWarningGate.Candidate(true, measurement.observedAtMs, "",
+                    measurement.trackId, measurement.classId, measurement.sensor, zones, direction)
+            }
+        warningGate.offer(candidates, now)?.let { warning ->
+            val direction = checkNotNull(warning.direction)
+            spatialAudio.warn(-direction.azimuthDegrees, direction.elevationDegrees, warning.observed + 750)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -115,6 +96,7 @@ class MainActivity : Activity() {
             if (code == R.string.radar_ready && foreground && !paused) spatialAudio.start()
         }
         spatialAudio.setMaximumRange(4000)
+        spatialAudio.setLimit(5)
         introAnnounced = savedInstanceState?.getBoolean("introAnnounced", false) ?: false
         paused = savedInstanceState?.getBoolean("paused", false) ?: false
         updatePauseUi()
@@ -135,18 +117,11 @@ class MainActivity : Activity() {
             onGrid = { frame ->
                 if (foreground && !paused) {
                     if (frame == null) resetFusion() else fusionGrid = frame
-                }
-                // ToF-only safety path: independent of camera inference or YOLO calibration.
-                val approaches = approachTracker.update(frame)
-                val now = SystemClock.elapsedRealtime()
-                tofRisks = if (foreground && !paused && frame != null)
-                    tofRiskEngine.evaluate(approaches, now) else emptyList()
-                if (foreground && !paused) {
+                    val now = SystemClock.elapsedRealtime()
                     val targets = frame?.let { TofProjection.measuredTargets(it, orientation, now - it.receivedAt) }.orEmpty()
                     spatialInputUntil = targets.maxOfOrNull { it.validUntil } ?: -1L
                     if (targets.isEmpty()) spatialAudio.invalidate()
                     else spatialAudio.offer(targets, checkNotNull(frame).receivedAt)
-                    dispatchWarning(now)
                 }
             }, onTracks = ::updateFusion)
         speech = KoreanSpeechGuide(this) { status, available ->
@@ -229,8 +204,6 @@ class MainActivity : Activity() {
 
     private fun resetObstacleState() {
         resetFusion()
-        approachTracker.reset()
-        tofRisks = emptyList()
         warningGate.reset()
         spatialInputUntil = -1L
         spatialAudio.invalidate()
