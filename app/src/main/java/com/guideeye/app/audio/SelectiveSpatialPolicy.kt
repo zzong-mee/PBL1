@@ -14,19 +14,19 @@ internal enum class DistanceNote(val frequencyHz: Double) {
 
         fun forRange(mm: Int, previous: DistanceNote?): DistanceNote {
             val near = when (previous) {
-                SOL -> NEAR_MM + HYSTERESIS_MM
-                MI, DO -> NEAR_MM - HYSTERESIS_MM
+                DO -> NEAR_MM + HYSTERESIS_MM
+                MI, SOL -> NEAR_MM - HYSTERESIS_MM
                 null -> NEAR_MM
             }
             val far = when (previous) {
-                DO -> FAR_MM - HYSTERESIS_MM
-                SOL, MI -> FAR_MM + HYSTERESIS_MM
+                SOL -> FAR_MM - HYSTERESIS_MM
+                DO, MI -> FAR_MM + HYSTERESIS_MM
                 null -> FAR_MM
             }
             return when {
-                mm <= near -> SOL
+                mm <= near -> DO
                 mm <= far -> MI
-                else -> DO
+                else -> SOL
             }
         }
     }

@@ -22,7 +22,10 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     private val schedule = SelectiveSweep()
     private var maximumRangeMm = 2000
     private var regions = emptyList<SelectiveSpatialPolicy.Region>()
-    private data class Sound(val direction: Int, val note: DistanceNote? = null)
+    private data class Sound(val direction: Int, val note: DistanceNote? = null, val danger: Boolean = false)
+    private data class Warning(val sound: Sound, val validUntil: Long)
+    private var warning: Warning? = null
+    private var warningEndsAt = 0L
     private var directions = emptyMap<Int, Sound>()
     private var playingRegion: Int? = null
     private val cache = linkedMapOf<Sound, ShortArray>()
@@ -64,16 +67,34 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         val wanted = if (selective) {
             regions = selection.select(points.filter { it.point.rangeMm <= maximumRangeMm }, receivedAt, now, limit)
             directions = regions.associate { it.id to Sound(engine.nearest(it.azimuth, it.elevation), it.note) }
-            if (playingRegion !in directions) silence()
+            if (playingRegion != null && playingRegion !in directions) silence()
             directions.values.toSet()
         } else RadarScanPolicy.candidates(points, now).values
             .map { Sound(engine.nearest(it.point.azimuthDegrees, it.point.elevationDegrees)) }.toSet()
-        val generation=token
-        for (sound in wanted) if (sound !in cache && requested.add(sound)) {
+        wanted.forEach { prepare(engine, it) }
+    }
+
+    fun warn(azimuth: Double, elevation: Double, validUntil: Long) {
+        val engine = bank ?: return
+        if (!enabled || !selective || validUntil < SystemClock.elapsedRealtime()) return
+        val sound = Sound(engine.nearest(azimuth, elevation), danger = true)
+        silence()
+        schedule.reset()
+        warningEndsAt = 0L
+        warning = Warning(sound, validUntil)
+        prepare(engine, sound)
+    }
+
+    private fun prepare(engine: SpatialHrirBank, sound: Sound) {
+        if (sound !in cache && requested.add(sound)) {
+            val generation = token
             worker.execute {
                 try {
-                    val rendered = sound.note?.let { engine.renderNote(sound.direction, it) }
-                        ?: engine.render(sound.direction, 20)
+                    val rendered = when {
+                        sound.danger -> engine.renderDanger(sound.direction)
+                        sound.note != null -> engine.renderNote(sound.direction, sound.note)
+                        else -> engine.render(sound.direction, 20)
+                    }
                     main.post {
                         if(!closed && generation==token){
                             requested.remove(sound)
@@ -93,6 +114,8 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         points=emptyList();plan=emptySet()
         selection.reset()
         schedule.reset()
+        warning = null
+        warningEndsAt = 0L
         regions = emptyList()
         directions = emptyMap()
         silence()
@@ -163,6 +186,20 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         }
     }
     private fun playSelective(now: Long) {
+        val urgent = warning
+        if (urgent != null) {
+            if (now > urgent.validUntil) {
+                warning = null
+            } else {
+                cache[urgent.sound]?.let { samples ->
+                    play(samples, 1f)
+                    warningEndsAt = SystemClock.elapsedRealtime() + durationMs(samples)
+                    warning = null
+                }
+                return
+            }
+        }
+        if (now < warningEndsAt) return
         val fresh = regions.filter { it.validUntil >= now }
         if (playingRegion != null && fresh.none { it.id == playingRegion }) silence()
         val next = schedule.next(fresh, now) { id -> directions[id] in cache }
@@ -170,8 +207,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
             val samples = cache.getValue(directions.getValue(next.id))
             play(samples, 1f)
             playingRegion = next.id
-            val durationMs = (samples.size / 2 * 1000L + 44099) / 44100
-            schedule.played(SystemClock.elapsedRealtime(), durationMs + 50)
+            schedule.played(SystemClock.elapsedRealtime(), durationMs(samples) + 50)
             played++
         }
         val code = if (fresh.isEmpty()) R.string.radar_waiting else R.string.selective_active
@@ -181,6 +217,8 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
             lastPlayed = played
         }
     }
+    private fun durationMs(samples: ShortArray) = (samples.size / 2 * 1000L + 44099) / 44100
+
     fun stop(code:Int=R.string.radar_stopped){
         enabled=false;token++;main.removeCallbacks(tick);requested.clear();invalidate()
         runCatching{track?.release()};track=null

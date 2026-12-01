@@ -37,10 +37,22 @@ class SpatialHrirBank(bytes: ByteArray) {
     fun render(index: Int, durationMs: Int = 60): ShortArray =
         renderSource(index, if (durationMs == 60) source else HrtfRenderer.noise(44100, durationMs))
 
-    internal fun renderNote(index: Int, note: DistanceNote): ShortArray {
-        val size = 44100 * 90 / 1000
+    internal fun renderNote(index: Int, note: DistanceNote): ShortArray =
+        renderTone(index, note.frequencyHz, 90)
+
+    internal fun renderDanger(index: Int): ShortArray {
+        val beep = renderTone(index, 1175.0, 65)
+        val gapSamples = (44100 * 55 / 1000) * 2
+        return ShortArray(beep.size * 2 + gapSamples).also { pair ->
+            beep.copyInto(pair)
+            beep.copyInto(pair, beep.size + gapSamples)
+        }
+    }
+
+    private fun renderTone(index: Int, frequencyHz: Double, durationMs: Int): ShortArray {
+        val size = 44100 * durationMs / 1000
         val samples = FloatArray(size) { i ->
-            val phase = 2 * PI * note.frequencyHz * i / 44100
+            val phase = 2 * PI * frequencyHz * i / 44100
             val envelope = .5 - .5 * cos(2 * PI * i / (size - 1))
             // Harmonics make the notes distinct while giving the HRTF more directional detail.
             val tone = sin(phase) + .35 * sin(2 * phase) + .2 * sin(3 * phase) + .1 * sin(4 * phase)

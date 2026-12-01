@@ -1,6 +1,9 @@
 package com.guideeye.app
 
 import android.app.Activity
+import android.media.AudioManager
+import com.guideeye.app.audio.RadarScanController
+import com.guideeye.app.audio.TofProjection
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Bundle
@@ -29,6 +32,7 @@ import com.guideeye.app.vision.TwoStageObjectTracker
 /** User entry screen: no scrolling, Mock values, or USB debugging controls. */
 class MainActivity : Activity() {
     private lateinit var speech: KoreanSpeechGuide
+    private lateinit var spatialAudio: RadarScanController
     private var foreground = false
     private var ready = false
     private var voiceUnavailable = false
@@ -41,28 +45,27 @@ class MainActivity : Activity() {
     private val tofRiskEngine = IndependentTofRiskEngine()
     private var tofRisks = emptyList<IndependentTofRiskEngine.Risk>()
     private val warningGate = UnifiedWarningGate()
+    private var spatialInputUntil = -1L
 
     private fun dispatchWarning(now: Long) {
-        if (!foreground || paused || !::speech.isInitialized) return
-        val candidates = tofRisks.sortedWith(IndependentTofRiskEngine.warningPriority).map {
-            val danger = it.level == IndependentTofRiskEngine.Level.DANGER
-            val prefix = if (danger) "위험." else "주의."
-            UnifiedWarningGate.Candidate(danger,it.observedAtMs,
-                "$prefix 가까워지는 물체가 감지되었습니다.", sensor = it.sensor, zones = it.zones,
-                direction = ObjectDirection.fromTof(it.sensor, it.zones, it.distanceMm.toDouble(), orientation))
-        } + freshFusionRisks(now).filter {
-            it.level != ProjectedRiskEngine.Level.SAFE &&
-                (it.estimate == null || now-it.estimate.measurement.observedAtMs in 0..750)
-        }.map {
-            val danger = it.level == ProjectedRiskEngine.Level.DANGER
-            val prefix = if (danger) "위험." else "주의."
-            val m = it.estimate?.measurement
-            UnifiedWarningGate.Candidate(danger,fusionAt,
-                "$prefix 주변에 위험 후보 물체가 감지되었습니다.",
-                it.trackId,it.classId,m?.sensor,m?.supportingZones?.toSet() ?: emptySet(), it.direction)
-        }
-        warningGate.offer(candidates.filter { speech.canSpeakWarning(it.danger) },now)?.let {
-            speech.speakWarning(it.message, it.danger, it.direction)
+        if (!foreground || paused || !spatialAudio.enabled || now > spatialInputUntil) return
+        val candidates = tofRisks.filter { it.level == IndependentTofRiskEngine.Level.DANGER }
+            .sortedWith(IndependentTofRiskEngine.warningPriority).map {
+                UnifiedWarningGate.Candidate(true, it.observedAtMs, "",
+                    sensor = it.sensor, zones = it.zones,
+                    direction = ObjectDirection.fromTof(it.sensor, it.zones, it.distanceMm.toDouble(), orientation))
+            } + freshFusionRisks(now).filter {
+                it.level == ProjectedRiskEngine.Level.DANGER &&
+                    (it.estimate == null || now-it.estimate.measurement.observedAtMs in 0..750)
+            }.map {
+                val measurement = it.estimate?.measurement
+                UnifiedWarningGate.Candidate(true, minOf(fusionAt, measurement?.observedAtMs ?: fusionAt), "",
+                    it.trackId, it.classId, measurement?.sensor,
+                    measurement?.supportingZones?.toSet() ?: emptySet(), it.direction)
+            }
+        warningGate.offer(candidates.filter { it.direction != null }, now)?.let { warning ->
+            val direction = checkNotNull(warning.direction)
+            spatialAudio.warn(-direction.azimuthDegrees, direction.elevationDegrees, warning.observed + 750)
         }
     }
 
@@ -107,6 +110,11 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        volumeControlStream = AudioManager.STREAM_MUSIC
+        spatialAudio = RadarScanController(this, selective = true) { code, _, _ ->
+            if (code == R.string.radar_ready && foreground && !paused) spatialAudio.start()
+        }
+        spatialAudio.setMaximumRange(4000)
         introAnnounced = savedInstanceState?.getBoolean("introAnnounced", false) ?: false
         paused = savedInstanceState?.getBoolean("paused", false) ?: false
         updatePauseUi()
@@ -133,7 +141,13 @@ class MainActivity : Activity() {
                 val now = SystemClock.elapsedRealtime()
                 tofRisks = if (foreground && !paused && frame != null)
                     tofRiskEngine.evaluate(approaches, now) else emptyList()
-                dispatchWarning(now)
+                if (foreground && !paused) {
+                    val targets = frame?.let { TofProjection.measuredTargets(it, orientation, now - it.receivedAt) }.orEmpty()
+                    spatialInputUntil = targets.maxOfOrNull { it.validUntil } ?: -1L
+                    if (targets.isEmpty()) spatialAudio.invalidate()
+                    else spatialAudio.offer(targets, checkNotNull(frame).receivedAt)
+                    dispatchWarning(now)
+                }
             }, onTracks = ::updateFusion)
         speech = KoreanSpeechGuide(this) { status, available ->
             ready = available
@@ -166,7 +180,14 @@ class MainActivity : Activity() {
             // Stop speech already playing/queued; explicit button feedback remains available when paused.
             speech.stop()
             resetObstacleState()
-            if (paused) vision.stop() else { vision.start(); vision.connect() }
+            if (paused) {
+                spatialAudio.stop()
+                vision.stop()
+            } else {
+                spatialAudio.start()
+                vision.start()
+                vision.connect()
+            }
             updatePauseUi()
             speech.speak(getString(if (paused) R.string.operation_paused_message else R.string.operation_resumed_message))
         }
@@ -211,6 +232,8 @@ class MainActivity : Activity() {
         approachTracker.reset()
         tofRisks = emptyList()
         warningGate.reset()
+        spatialInputUntil = -1L
+        spatialAudio.invalidate()
     }
 
     private fun updateExternalStatus(code: Int) {
@@ -251,7 +274,7 @@ class MainActivity : Activity() {
         outState.putBoolean("introAnnounced", introAnnounced)
         super.onSaveInstanceState(outState)
     }
-    override fun onStart() { super.onStart(); orientation = TofOrientationSettings.load(this); resetFusion(); foreground = true; if (!paused) { vision.start(); vision.connect() }; announceIntro() }
-    override fun onStop() { foreground = false; resetObstacleState(); vision.stop(); speech.stop(); super.onStop() }
-    override fun onDestroy() { vision.close(); speech.close(); super.onDestroy() }
+    override fun onStart() { super.onStart(); orientation = TofOrientationSettings.load(this); resetFusion(); foreground = true; if (!paused) { spatialAudio.start(); vision.start(); vision.connect() }; announceIntro() }
+    override fun onStop() { foreground = false; spatialAudio.stop(); resetObstacleState(); vision.stop(); speech.stop(); super.onStop() }
+    override fun onDestroy() { spatialAudio.close(); vision.close(); speech.close(); super.onDestroy() }
 }

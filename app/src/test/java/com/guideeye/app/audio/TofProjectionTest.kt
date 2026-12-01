@@ -73,6 +73,18 @@ class TofProjectionTest {
         assertFalse(notes[0].contentEquals(notes[1]))
         assertFalse(notes[1].contentEquals(notes[2]))
     }
+    @Test fun `danger alert contains two identical directional pulses with a silent gap`() {
+        val bytes = javaClass.getResourceAsStream("/kemar-spatial.bin")!!.use { it.readBytes() }
+        val bank = SpatialHrirBank(bytes)
+        val pcm = bank.renderDanger(bank.nearest(-25.0, 20.0))
+        val pulseSamples = (44100 * 65 / 1000 + 511) * 2
+        val gapSamples = 44100 * 55 / 1000 * 2
+        assertEquals(pulseSamples * 2 + gapSamples, pcm.size)
+        val first = pcm.copyOfRange(0, pulseSamples)
+        assertTrue((0 until first.size step 2).any { first[it] != first[it + 1] })
+        assertTrue(pcm.copyOfRange(pulseSamples, pulseSamples + gapSamples).all { it == 0.toShort() })
+        assertArrayEquals(first, pcm.copyOfRange(pulseSamples + gapSamples, pcm.size))
+    }
     @Test fun `actual firmware writer fixture keeps the invalid first cell and valid last cell`() {
         val json=javaClass.getResourceAsStream("/tof-grid-packet.json")!!.bufferedReader().use { JSONObject(it.readText()) }
         val parsed=TofGridFrame.parse(json,100)!!
