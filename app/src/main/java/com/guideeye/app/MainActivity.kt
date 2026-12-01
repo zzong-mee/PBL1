@@ -120,8 +120,17 @@ class MainActivity : Activity() {
                     val now = SystemClock.elapsedRealtime()
                     val targets = frame?.let { TofProjection.measuredTargets(it, orientation, now - it.receivedAt) }.orEmpty()
                     spatialInputUntil = targets.maxOfOrNull { it.validUntil } ?: -1L
-                    if (targets.isEmpty()) spatialAudio.invalidate()
-                    else spatialAudio.offer(targets, checkNotNull(frame).receivedAt)
+                    val frameValidUntil = frame?.let {
+                        listOf(it.left, it.right).mapNotNull { grid ->
+                            grid.ageAtReceiptMs.takeIf { age -> age in 0..1000 }
+                                ?.let { age -> it.receivedAt + 1000 - age }
+                        }.maxOrNull()
+                    }
+                    if (frame == null || frameValidUntil == null || frame.receivedAt > now || frameValidUntil < now) {
+                        spatialAudio.invalidate()
+                    } else {
+                        spatialAudio.offer(targets, frame.receivedAt, missingValidUntil = frameValidUntil)
+                    }
                 }
             }, onTracks = ::updateFusion)
         speech = KoreanSpeechGuide(this) { status, available ->

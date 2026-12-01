@@ -69,6 +69,17 @@ class SelectiveSpatialPolicyTest {
         assertEquals(regions.single(), next(1065))
     }
 
+    @Test fun missingDirectionsFillOnlyUnmeasuredSectorsWhileFrameIsFresh() {
+        val policy = SelectiveSpatialPolicy()
+        val points = listOf(cell(0, 800, 40.0), cell(7, 900, -40.0))
+        val selected = policy.select(points, 0, 0, 1)
+        val mixed = policy.fillUnmeasuredDirections(selected, points, 0, 100, 5)
+        assertEquals(listOf(20.0, 0.0, -20.0),
+            mixed.filter { it.note == DistanceNote.LOW_SOL }.map { it.azimuth })
+        assertEquals(selected, policy.fillUnmeasuredDirections(selected, points, 101, 100, 5))
+        assertEquals(5, policy.fillUnmeasuredDirections(emptyList(), emptyList(), 0, 100, 5).size)
+    }
+
     @Test fun discardsExpiredCuesBeforePlayback() {
         val regions = SelectiveSpatialPolicy().select(
             listOf(cell(0, 500, 20.0, until = 100), cell(7, 800, -25.0)), 0, 0, 5)

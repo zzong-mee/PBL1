@@ -60,7 +60,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         require(mm in 1..4000)
         maximumRangeMm = mm
     }
-    fun offer(values:List<SpatialTarget>, receivedAt: Long = 0L){
+    fun offer(values: List<SpatialTarget>, receivedAt: Long = 0L, missingValidUntil: Long = -1L) {
         if(!enabled)return
         points=values.filter{it.validUntil>=SystemClock.elapsedRealtime()}
         val engine=bank ?: return
@@ -69,7 +69,9 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
             val start = sweepStartSound ?: Sound(engine.nearest(SelectiveSweep.LEFT_EDGE_DEGREES, 0.0))
                 .also { sweepStartSound = it }
             prepare(engine, start)
-            regions = selection.select(points.filter { it.point.rangeMm <= maximumRangeMm }, receivedAt, now, limit)
+            val selected = selection.select(points.filter { it.point.rangeMm <= maximumRangeMm },
+                receivedAt, now, limit)
+            regions = selection.fillUnmeasuredDirections(selected, points, now, missingValidUntil, limit)
             directions = regions.associate { it.id to Sound(engine.nearest(it.azimuth, it.elevation), it.note) }
             if (playingRegion != null && playingRegion !in directions) silence()
             directions.values.toSet()

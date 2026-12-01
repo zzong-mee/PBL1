@@ -5,7 +5,7 @@ import kotlin.math.hypot
 import kotlin.math.roundToLong
 
 internal enum class DistanceNote(val frequencyHz: Double) {
-    DO(523.251), MI(659.255), SOL(783.991);
+    DO(523.251), MI(659.255), SOL(783.991), LOW_SOL(391.995);
 
     companion object {
         private const val NEAR_MM = 700
@@ -16,12 +16,12 @@ internal enum class DistanceNote(val frequencyHz: Double) {
             val near = when (previous) {
                 SOL -> NEAR_MM + HYSTERESIS_MM
                 MI, DO -> NEAR_MM - HYSTERESIS_MM
-                null -> NEAR_MM
+                null, LOW_SOL -> NEAR_MM
             }
             val far = when (previous) {
                 DO -> FAR_MM - HYSTERESIS_MM
                 SOL, MI -> FAR_MM + HYSTERESIS_MM
-                null -> FAR_MM
+                null, LOW_SOL -> FAR_MM
             }
             return when {
                 mm <= near -> SOL
@@ -97,6 +97,23 @@ internal class SelectiveSpatialPolicy {
             available.remove(best)
         }
         return selected
+    }
+
+    fun fillUnmeasuredDirections(selected: List<Region>, points: List<SpatialTarget>,
+                                 now: Long, frameValidUntil: Long, limit: Int): List<Region> {
+        if (frameValidUntil < now || selected.size >= limit) return selected
+        val edge = SelectiveSweep.LEFT_EDGE_DEGREES
+        val width = 2 * edge / limit
+        fun sector(azimuth: Double) = ((edge - azimuth) / width).toInt().coerceIn(0, limit - 1)
+        val measured = points.asSequence().filter { it.validUntil >= now }
+            .map { sector(it.point.azimuthDegrees) }.toSet()
+        val occupied = measured + selected.map { sector(it.azimuth) }
+        val missing = (0 until limit).asSequence().filter { it !in occupied }
+            .take(limit - selected.size).map {
+                Region(-1 - it, emptyList(), 0, edge - width * (it + .5), 0.0,
+                    frameValidUntil, 0, DistanceNote.LOW_SOL)
+            }
+        return selected + missing
     }
 
     private fun adjacent(a: SpatialTarget, b: SpatialTarget): Boolean {
