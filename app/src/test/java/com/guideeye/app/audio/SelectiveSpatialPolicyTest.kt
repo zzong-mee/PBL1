@@ -55,7 +55,11 @@ class SelectiveSpatialPolicyTest {
         assertEquals(1f, SweepVolume.gain(200), 0.0001f)
         assertEquals(0.158489f, SweepVolume.gain(4000), 0.0001f)
         assertEquals(SweepVolume.gain(4000), SweepVolume.gain(5000), 0.0001f)
-        assertTrue((200 until 4000).all { SweepVolume.gain(it) > SweepVolume.gain(it + 1) })
+        assertTrue((200 until 4000).all { SweepVolume.gain(it) >= SweepVolume.gain(it + 1) })
+        assertEquals(0.49938f, SweepVolume.gain(1000), 0.001f)
+        assertEquals(0.26418f, SweepVolume.gain(2000), 0.001f)
+        assertTrue(SweepVolume.gain(200) - SweepVolume.gain(300) >
+            SweepVolume.gain(3000) - SweepVolume.gain(3100))
         assertTrue(kotlin.math.abs(SweepVolume.gain(1400) - SweepVolume.gain(1401)) < .001f)
     }
 

@@ -8,8 +8,10 @@ import kotlin.math.pow
 internal object SweepVolume {
     fun gain(rangeMm: Int): Float {
         val fraction = (rangeMm.coerceIn(200, 4000) - 200) / 3800.0
-        // Linear in decibels, giving a continuous perceived drop without a silent far end.
-        return 10.0.pow(-16.0 * fraction / 20.0).toFloat()
+        val proximity = 1.0 - fraction
+        // Steepen the dB change near the wearer while keeping the same far-end gain.
+        val attenuationDb = 16.0 * (1.0 - proximity * proximity)
+        return 10.0.pow(-attenuationDb / 20.0).toFloat()
     }
 }
 
