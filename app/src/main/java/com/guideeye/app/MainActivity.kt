@@ -42,6 +42,8 @@ class MainActivity : Activity() {
     private val riskEngine = com.guideeye.app.fusion.ProjectedRiskEngine()
     private var lastSpokenRisk: com.guideeye.app.fusion.ProjectedRiskEngine.Level? = null
     private var lastSpokenAt = -1L
+    private var pendingLowerRisk: com.guideeye.app.fusion.ProjectedRiskEngine.Level? = null
+    private var pendingLowerSince = -1L
     private var latestTofLevel: com.guideeye.app.fusion.ProjectedRiskEngine.Level? = null
     private var latestTofAt = -1L
     private var latestCameraLevel: com.guideeye.app.fusion.ProjectedRiskEngine.Level? = null
@@ -86,6 +88,18 @@ class MainActivity : Activity() {
 
     private fun updateRiskSpeech(level: com.guideeye.app.fusion.ProjectedRiskEngine.Level?, now: Long) {
         if (!foreground || paused || level == null || !::speech.isInitialized) return
+        // Downgrades must persist to avoid alternating levels on noisy frames.
+        if (lastSpokenRisk != null && level.ordinal < lastSpokenRisk!!.ordinal) {
+            if (pendingLowerRisk != level) {
+                pendingLowerRisk = level
+                pendingLowerSince = now
+                return
+            }
+            if (now - pendingLowerSince < 1200L) return
+        } else {
+            pendingLowerRisk = null
+            pendingLowerSince = -1L
+        }
         val changed = lastSpokenRisk != level
         val overdue = lastSpokenAt < 0 || now - lastSpokenAt >= 5000L
         // SAFE is only announced for classified objects, not for absence of observations.
@@ -230,6 +244,8 @@ class MainActivity : Activity() {
         resetFusion()
         lastSpokenRisk = null
         lastSpokenAt = -1L
+        pendingLowerRisk = null
+        pendingLowerSince = -1L
         latestTofLevel = null
         latestTofAt = -1L
         approachTracker.reset()
