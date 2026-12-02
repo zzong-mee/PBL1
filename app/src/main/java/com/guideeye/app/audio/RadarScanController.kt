@@ -62,7 +62,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         maximumRangeMm = mm
     }
     fun offer(values: List<SpatialTarget>, receivedAt: Long = 0L) {
-        if(!enabled || warningMuted)return
+        if(!enabled)return
         points=values.filter{it.validUntil>=SystemClock.elapsedRealtime()}
         val engine=bank ?: return
         val now = SystemClock.elapsedRealtime()
@@ -135,7 +135,6 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     }
     fun start(){
         if(enabled || closed)return
-        if (warningMuted) { enabled = true; status(R.string.radar_waiting, 0, 0); return }
         if(bank==null){status(R.string.hrtf_preparing,0,0);return}
         try{
             if(manager.requestAudioFocus(focus)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED){status(R.string.hrtf_focus_lost,0,0);return}
@@ -199,6 +198,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         }
     }
     private fun playSelective(now: Long) {
+        if (warningMuted) return
         val urgent = warning
         if (urgent != null) {
             if (now > urgent.validUntil) {
@@ -212,7 +212,6 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
                 return
             }
         }
-        if (warningMuted) return
         if (now < warningEndsAt) return
         val fresh = regions.filter { it.validUntil >= now }
         if (playingRegion != null && fresh.none { it.id == playingRegion }) silence()
