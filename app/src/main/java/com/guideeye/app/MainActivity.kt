@@ -136,7 +136,6 @@ class MainActivity : Activity() {
         }
         spatialAudio.setMaximumRange(4000)
         spatialAudio.setLimit(3)
-        spatialAudio.setWarningMuted(true)
         introAnnounced = savedInstanceState?.getBoolean("introAnnounced", false) ?: false
         paused = savedInstanceState?.getBoolean("paused", false) ?: false
         updatePauseUi()
@@ -188,6 +187,7 @@ class MainActivity : Activity() {
             updateAccessibilityState()
             announceIntro()
         }
+        speech.onRiskVoiceActive = { active -> spatialAudio.setWarningMuted(active) }
         findViewById<Button>(R.id.listen_status).setOnClickListener {
             val message = when {
                 paused -> getString(R.string.central_object_paused)
@@ -271,7 +271,6 @@ class MainActivity : Activity() {
         usbState = code
         if (code == R.string.external_vision_error || code == R.string.external_camera_error) {
             resetFusion()
-            warningGate.resetVision()
         }
         if (code != R.string.usb_receiving && code != R.string.external_vision_ready &&
             code != R.string.external_vision_error && code != R.string.external_camera_error) {
