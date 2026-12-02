@@ -99,6 +99,23 @@
             <Spinner android:id="@+id/radar_limit" android:layout_width="match_parent" android:layout_height="64dp" android:saveEnabled="false" android:visibility="gone" />
             <Button android:id="@+id/radar_toggle" style="@style/DashboardButton" android:text="@string/radar_enable" android:visibility="gone" />
             <TextView android:id="@+id/radar_status" style="@style/DashboardText" android:text="@string/hrtf_preparing" android:visibility="gone" />
+            <TextView style="@style/DashboardHeading" android:text="@string/selective_heading" />
+            <TextView style="@style/DashboardText" android:text="@string/selective_help" />
+            <CheckBox android:id="@+id/selective_mount_confirm" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:minHeight="64dp" android:saveEnabled="false"
+                android:text="@string/selective_mount_confirm" />
+            <TextView android:id="@+id/selective_limit_label" style="@style/DashboardText"
+                android:labelFor="@id/selective_limit" android:text="@string/selective_limit" />
+            <Spinner android:id="@+id/selective_limit" android:layout_width="match_parent"
+                android:layout_height="64dp" android:saveEnabled="false" />
+            <TextView style="@style/DashboardText" android:labelFor="@id/selective_range"
+                android:text="@string/selective_range_label" />
+            <Spinner android:id="@+id/selective_range" android:layout_width="match_parent"
+                android:layout_height="64dp" android:saveEnabled="false" />
+            <Button android:id="@+id/selective_toggle" style="@style/DashboardButton"
+                android:text="@string/selective_enable" />
+            <TextView android:id="@+id/selective_status" style="@style/DashboardText"
+                android:text="@string/hrtf_preparing" />
         </LinearLayout>
 
         <LinearLayout style="@style/DashboardCard" android:visibility="gone">

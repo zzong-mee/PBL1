@@ -53,6 +53,7 @@ class DeveloperActivity : Activity() {
     private var foreground = false
     private var lastSensorAt = 0L
     private lateinit var radar: RadarScanController
+    private lateinit var selective: RadarScanController
     private lateinit var spatial: TofSpatialController
     private val spatialSelector=TofTargetSelector()
     private var gridFrame: TofGridFrame?=null
@@ -96,7 +97,12 @@ class DeveloperActivity : Activity() {
         findViewById<CheckBox>(R.id.tof_mirror_a).isChecked = savedOrientation.aMirror
         findViewById<CheckBox>(R.id.tof_mirror_b).isChecked = savedOrientation.bMirror
         listOf(R.id.tof_overlay_enabled,R.id.tof_overlay_swap).forEach { id ->
-            findViewById<CheckBox>(id).setOnCheckedChangeListener { _,_ -> if (id == R.id.tof_overlay_swap) saveOrientation(); resetFusion(); refreshTofOverlay() }
+            findViewById<CheckBox>(id).setOnCheckedChangeListener { _,_ -> if (id == R.id.tof_overlay_swap) {
+                    findViewById<CheckBox>(R.id.selective_mount_confirm).isChecked = false
+                    saveOrientation()
+                }
+                resetFusion()
+                refreshTofOverlay() }
         }
         distanceTone = DistanceToneController(this, { code ->
             findViewById<TextView>(R.id.distance_tone_status).setText(code)
@@ -112,7 +118,7 @@ class DeveloperActivity : Activity() {
         findViewById<Button>(R.id.toggle_distance_tone).setOnClickListener {
             when {
                 distanceTone.enabled -> distanceTone.stop()
-                foreground && usbMode -> { radar.stop(); spatial.stop(); hrtf.stop(); distanceTone.start() }
+                foreground && usbMode -> { selective.stop(); radar.stop(); spatial.stop(); hrtf.stop(); distanceTone.start() }
                 else -> findViewById<TextView>(R.id.distance_tone_status).setText(R.string.distance_tone_usb_only)
             }
         }
@@ -134,11 +140,11 @@ class DeveloperActivity : Activity() {
         }
         hrtfDirections.forEach { (id, direction) ->
             findViewById<Button>(id).setOnClickListener {
-                if (foreground) { radar.stop(); spatial.stop(); distanceTone.stop(); measuredTest.show(direction.first, { hrtf.stop(); speech.stop() }) }
+                if (foreground) { selective.stop(); radar.stop(); spatial.stop(); distanceTone.stop(); measuredTest.show(direction.first, { hrtf.stop(); speech.stop() }) }
             }
         }
         findViewById<Button>(R.id.hrtf_circle).setOnClickListener {
-            if (foreground) { radar.stop(); spatial.stop(); distanceTone.stop(); measuredTest.show(0, { hrtf.stop(); speech.stop() }, true) }
+            if (foreground) { selective.stop(); radar.stop(); spatial.stop(); distanceTone.stop(); measuredTest.show(0, { hrtf.stop(); speech.stop() }, true) }
         }
         findViewById<Button>(R.id.hrtf_stop).setOnClickListener { hrtf.stop(); measuredTest.stop() }
         findViewById<SeekBar>(R.id.hrtf_distance).setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -161,6 +167,67 @@ class DeveloperActivity : Activity() {
                 getString(code,selected,played) else getString(code)
             findViewById<Button>(R.id.radar_toggle).setText(if(radar.enabled) R.string.radar_disable else R.string.radar_enable)
         }
+        selective = RadarScanController(this, selective = true) { code, selected, played ->
+            val status = findViewById<TextView>(R.id.selective_status)
+            status.text = when (code) {
+                R.string.selective_active -> getString(code, selected, played)
+                R.string.radar_ready -> getString(R.string.selective_ready)
+                R.string.radar_waiting -> getString(R.string.tof_spatial_waiting)
+                R.string.radar_stopped -> getString(R.string.hrtf_stopped)
+                else -> getString(code)
+            }
+            findViewById<Button>(R.id.selective_toggle).setText(
+                if (selective.enabled) R.string.selective_disable else R.string.selective_enable)
+        }
+        findViewById<Spinner>(R.id.selective_limit).apply {
+            val limits = listOf(1, 2, 3, 4, 5)
+            adapter = ArrayAdapter(this@DeveloperActivity, android.R.layout.simple_spinner_dropdown_item, limits)
+            setSelection(2)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    selective.setLimit(limits[position])
+                    if (selective.enabled) refreshGrid()
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        findViewById<Spinner>(R.id.selective_range).apply {
+            adapter = ArrayAdapter.createFromResource(this@DeveloperActivity, R.array.selective_ranges,
+                android.R.layout.simple_spinner_dropdown_item)
+            setSelection(2)
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    selective.setMaximumRange((position + 2) * 500)
+                    if (selective.enabled) refreshGrid()
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        findViewById<Button>(R.id.selective_toggle).setOnClickListener {
+            val status = findViewById<TextView>(R.id.selective_status)
+            when {
+                selective.enabled -> selective.stop()
+                !foreground || !usbMode -> status.setText(R.string.distance_tone_usb_only)
+                !findViewById<CheckBox>(R.id.selective_mount_confirm).isChecked ->
+                    status.setText(R.string.tof_calibration_required)
+                else -> {
+                    radar.stop()
+                    spatial.stop()
+                    hrtf.stop()
+                    distanceTone.stop()
+                    measuredTest.stop()
+                    speech.stop()
+                    selective.start()
+                    refreshGrid()
+                }
+            }
+        }
+        findViewById<CheckBox>(R.id.selective_mount_confirm).setOnCheckedChangeListener { _, confirmed ->
+            if (!confirmed) selective.stop()
+        }
+        listOf(R.id.selective_mount_confirm, R.id.tof_mirror_a, R.id.tof_mirror_b).forEach { id ->
+            ButtonTouchFeedback.install(findViewById(id)) { name -> speech.announceButton(name) }
+        }
         findViewById<Spinner>(R.id.radar_limit).apply {
             adapter=ArrayAdapter.createFromResource(this@DeveloperActivity,R.array.radar_limits,android.R.layout.simple_spinner_dropdown_item)
             setSelection(1)
@@ -174,7 +241,7 @@ class DeveloperActivity : Activity() {
                 radar.enabled -> radar.stop()
                 !foreground || !usbMode -> findViewById<TextView>(R.id.radar_status).setText(R.string.distance_tone_usb_only)
                 !findViewById<CheckBox>(R.id.tof_mount_confirm).isChecked -> findViewById<TextView>(R.id.radar_status).setText(R.string.tof_calibration_required)
-                else -> { spatial.stop(); hrtf.stop(); distanceTone.stop(); radar.start(); refreshGrid() }
+                else -> { selective.stop(); spatial.stop(); hrtf.stop(); distanceTone.stop(); radar.start(); refreshGrid() }
             }
         }
         listOf(R.id.tof_rotation_a,R.id.tof_rotation_b).forEach { id ->
@@ -184,6 +251,7 @@ class DeveloperActivity : Activity() {
                 onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(parent:AdapterView<*>?, view:View?, position:Int, itemId:Long) {
                         this@DeveloperActivity.findViewById<CheckBox>(R.id.tof_mount_confirm).isChecked=false
+                        this@DeveloperActivity.findViewById<CheckBox>(R.id.selective_mount_confirm).isChecked = false
                         saveOrientation(); resetFusion(); radar.stop(); spatial.stop(); spatialSelector.reset(); refreshGrid()
                     }
                     override fun onNothingSelected(parent:AdapterView<*>?) {}
@@ -193,18 +261,19 @@ class DeveloperActivity : Activity() {
         listOf(R.id.tof_mirror_a,R.id.tof_mirror_b).forEach { id ->
             findViewById<CheckBox>(id).setOnCheckedChangeListener { _,_ ->
                 findViewById<CheckBox>(R.id.tof_mount_confirm).isChecked=false
+                this@DeveloperActivity.findViewById<CheckBox>(R.id.selective_mount_confirm).isChecked = false
                 saveOrientation(); resetFusion(); radar.stop(); spatial.stop(); spatialSelector.reset(); refreshGrid()
             }
         }
         findViewById<CheckBox>(R.id.tof_mount_confirm).setOnCheckedChangeListener { _, confirmed ->
-            if(!confirmed) { radar.stop(); spatial.stop(); spatialSelector.reset() }
+            if(!confirmed) { selective.stop(); radar.stop(); spatial.stop(); spatialSelector.reset() }
         }
         findViewById<Button>(R.id.tof_spatial_toggle).setOnClickListener {
             when {
                 spatial.enabled -> spatial.stop()
                 !foreground || !usbMode -> findViewById<TextView>(R.id.tof_spatial_status).setText(R.string.distance_tone_usb_only)
                 !findViewById<CheckBox>(R.id.tof_mount_confirm).isChecked -> findViewById<TextView>(R.id.tof_spatial_status).setText(R.string.tof_calibration_required)
-                else -> { radar.stop(); hrtf.stop(); distanceTone.stop(); spatialSelector.reset(); spatial.start(); refreshGrid() }
+                else -> { selective.stop(); radar.stop(); hrtf.stop(); distanceTone.stop(); spatialSelector.reset(); spatial.start(); refreshGrid() }
             }
         }
         listOf(R.id.title, R.id.heading_connection, R.id.heading_distance,
@@ -296,6 +365,7 @@ class DeveloperActivity : Activity() {
                         findViewById<TextView>(R.id.video).setText(R.string.video_placeholder)
                     }
                 }
+                if (status == R.string.usb_detached) selective.stop()
                 if (status != R.string.usb_receiving) {
                     resetFusion()
                     if (status != R.string.external_camera_error) clearUsbDistances()
@@ -359,6 +429,7 @@ class DeveloperActivity : Activity() {
             testButton.isEnabled = ready
         }
         testButton.setOnClickListener {
+            selective.stop()
             radar.stop(); spatial.stop(); hrtf.stop(); distanceTone.stop()
             val message = getString(R.string.speech_message)
             if (speech.speak(message)) {
@@ -372,7 +443,7 @@ class DeveloperActivity : Activity() {
         }
         listOf(R.id.back_to_user, R.id.use_phone_camera, R.id.connect_usb, R.id.use_mock, R.id.toggle_mock, R.id.toggle_distance_tone, R.id.speech_test, R.id.hrtf_front, R.id.hrtf_back,
             R.id.hrtf_left, R.id.hrtf_right, R.id.hrtf_front_left, R.id.hrtf_front_right,
-            R.id.hrtf_back_left, R.id.hrtf_back_right, R.id.hrtf_circle, R.id.hrtf_stop, R.id.tof_spatial_toggle, R.id.radar_toggle).forEach {
+            R.id.hrtf_back_left, R.id.hrtf_back_right, R.id.hrtf_circle, R.id.hrtf_stop, R.id.tof_spatial_toggle, R.id.radar_toggle, R.id.selective_toggle).forEach {
             ButtonTouchFeedback.install(findViewById(it)) { name -> speech.announceButton(name) }
         }
     }
@@ -711,7 +782,7 @@ class DeveloperActivity : Activity() {
             updateGridHeatmap(R.id.tof_grid_b, null)
             findViewById<TextView>(R.id.tof_grid_waiting).visibility = View.VISIBLE
             findViewById<TextView>(R.id.tof_spatial_target).setText(R.string.distance_tone_no_target)
-            radar.invalidate(); spatial.invalidate(); spatialSelector.reset(); return
+            radar.invalidate(); spatial.invalidate(); selective.invalidate(); spatialSelector.reset(); return
         }
         findViewById<TextView>(R.id.tof_grid_waiting).visibility = View.GONE
         val now=android.os.SystemClock.elapsedRealtime()
@@ -721,6 +792,11 @@ class DeveloperActivity : Activity() {
         renderDebugRisk(risks, now)
         updateGridHeatmap(R.id.tof_grid_a, orientedGrid(frame.left,a,elapsed), debugHighlights(0,a,risks))
         updateGridHeatmap(R.id.tof_grid_b, orientedGrid(frame.right,b,elapsed), debugHighlights(1,b,risks))
+        if (selective.enabled && foreground && usbMode) {
+            val swapped = findViewById<CheckBox>(R.id.tof_overlay_swap).isChecked
+            val regions = TofProjection.measuredTargets(frame, a, b, swapped, elapsed)
+            selective.offer(regions, frame.receivedAt)
+        }
         if(!findViewById<CheckBox>(R.id.tof_mount_confirm).isChecked || !foreground || !usbMode || (!spatial.enabled && !radar.enabled)) {
             radar.invalidate(); spatial.invalidate(); return
         }
@@ -735,7 +811,7 @@ class DeveloperActivity : Activity() {
     }
     private fun clearUsbDistances() {
         cancelCalibration("USB 데이터 중단 · 측정 취소")
-        gridFrame=null; resetDebugRisk(); renderDebugRisk(emptyList(), android.os.SystemClock.elapsedRealtime()); radar.invalidate(); spatial.invalidate(); spatialSelector.reset()
+        gridFrame=null; resetDebugRisk(); renderDebugRisk(emptyList(), android.os.SystemClock.elapsedRealtime()); radar.invalidate(); spatial.invalidate(); selective.invalidate(); spatialSelector.reset()
         updateGridHeatmap(R.id.tof_grid_a, null)
         updateGridHeatmap(R.id.tof_grid_b, null)
         findViewById<TextView>(R.id.tof_grid_waiting).visibility = View.VISIBLE
@@ -749,6 +825,7 @@ class DeveloperActivity : Activity() {
         cancelCalibration("모드 변경 · 측정 취소")
         resetDebugRisk()
         gridFrame = null
+        selective.stop()
         refreshGrid()
         radar.stop(); spatial.stop(); spatialSelector.reset()
         distanceTone.stop()
@@ -779,6 +856,6 @@ class DeveloperActivity : Activity() {
         outState.putBoolean("mockEnabled", mockEnabled)
         super.onSaveInstanceState(outState)
     }
-    override fun onStop() { saveOrientation(); cancelCalibration("화면 종료 · 측정 취소"); foreground = false; measuredTest.stop(); resetFusion(); resetDebugRisk(); gridFrame = null; window.decorView.removeCallbacks(gridFreshness); radar.stop(); spatial.stop(); hrtf.stop(); distanceTone.stop(); phone.stop(); distances.stop(); usb.stop(); vision.stop(); findViewById<DetectionPreview>(R.id.camera_preview).clear(); findViewById<TextView>(R.id.camera_status).setText(R.string.external_disconnected); findViewById<TextView>(R.id.video).setText(R.string.video_placeholder); speech.stop(); super.onStop() }
-    override fun onDestroy() { measuredTest.close(); radar.close(); spatial.close(); hrtf.close(); distanceTone.stop(); phone.close(); usb.close(); vision.close(); speech.close(); super.onDestroy() }
+    override fun onStop() { saveOrientation(); cancelCalibration("화면 종료 · 측정 취소"); foreground = false; selective.stop(); measuredTest.stop(); resetFusion(); resetDebugRisk(); gridFrame = null; window.decorView.removeCallbacks(gridFreshness); radar.stop(); spatial.stop(); hrtf.stop(); distanceTone.stop(); phone.stop(); distances.stop(); usb.stop(); vision.stop(); findViewById<DetectionPreview>(R.id.camera_preview).clear(); findViewById<TextView>(R.id.camera_status).setText(R.string.external_disconnected); findViewById<TextView>(R.id.video).setText(R.string.video_placeholder); speech.stop(); super.onStop() }
+    override fun onDestroy() { selective.close(); measuredTest.close(); radar.close(); spatial.close(); hrtf.close(); distanceTone.stop(); phone.close(); usb.close(); vision.close(); speech.close(); super.onDestroy() }
 }
