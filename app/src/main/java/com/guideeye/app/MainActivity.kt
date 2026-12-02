@@ -112,8 +112,13 @@ class MainActivity : Activity() {
         }
         val changed = lastSpokenRisk != level
         val overdue = lastSpokenAt < 0 || now - lastSpokenAt >= 5000L
-        // SAFE is only announced for classified objects, not for absence of observations.
-        if (changed || (level != com.guideeye.app.fusion.ProjectedRiskEngine.Level.SAFE && overdue)) {
+        // SAFE is a silent state; rearm the next CAUTION or DANGER announcement.
+        if (level == com.guideeye.app.fusion.ProjectedRiskEngine.Level.SAFE) {
+            lastSpokenRisk = level
+            lastSpokenAt = -1L
+            return
+        }
+        if (changed || overdue) {
             if (speech.speakRiskLevel(level, direction?.azimuthDegrees)) {
                 lastSpokenRisk = level
                 lastSpokenAt = now
