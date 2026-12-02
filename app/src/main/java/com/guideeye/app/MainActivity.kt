@@ -17,6 +17,7 @@ import com.guideeye.app.speech.KoreanSpeechGuide
 import com.guideeye.app.vision.ExternalVisionController
 import com.guideeye.app.vision.YoloXDetector
 import com.guideeye.app.fusion.ApproachingObjectDanger
+import com.guideeye.app.fusion.ObjectDirection
 import com.guideeye.app.fusion.IndependentTofRiskEngine
 import com.guideeye.app.fusion.TofApproachTracker
 import android.os.SystemClock
@@ -46,8 +47,10 @@ class MainActivity : Activity() {
     private var pendingLowerSince = -1L
     private var latestTofLevel: com.guideeye.app.fusion.ProjectedRiskEngine.Level? = null
     private var latestTofAt = -1L
+    private var latestTofDirection: ObjectDirection.Direction? = null
     private var latestCameraLevel: com.guideeye.app.fusion.ProjectedRiskEngine.Level? = null
     private var latestCameraAt = -1L
+    private var latestCameraDirection: ObjectDirection.Direction? = null
     private val approachTracker = TofApproachTracker()
     private val tofRiskEngine = IndependentTofRiskEngine()
 
@@ -62,6 +65,7 @@ class MainActivity : Activity() {
         riskEngine.reset()
         latestCameraLevel = null
         latestCameraAt = -1L
+        latestCameraDirection = null
         fusionAt = -1L
     }
 
@@ -77,7 +81,9 @@ class MainActivity : Activity() {
             val estimates = fusionTracker.update(measurements, candidates.map { it.trackId }.toSet(), received, now)
             fusionAt = received
             val risks = riskEngine.evaluate(tracks, estimates, received, now)
-            latestCameraLevel = risks.maxByOrNull { it.level.ordinal }?.level
+            val lead = risks.maxByOrNull { it.level.ordinal }
+            latestCameraLevel = lead?.level
+            latestCameraDirection = lead?.direction
             latestCameraAt = now
             announceRisk(now)
         } catch (e: Exception) {
@@ -86,7 +92,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun updateRiskSpeech(level: com.guideeye.app.fusion.ProjectedRiskEngine.Level?, now: Long) {
+    private fun updateRiskSpeech(level: com.guideeye.app.fusion.ProjectedRiskEngine.Level?,
+                                 direction: ObjectDirection.Direction?, now: Long) {
         if (!foreground || paused || level == null || !::speech.isInitialized) return
         // Downgrades must persist to avoid alternating levels on noisy frames.
         if (lastSpokenRisk != null && level.ordinal < lastSpokenRisk!!.ordinal) {
@@ -104,7 +111,7 @@ class MainActivity : Activity() {
         val overdue = lastSpokenAt < 0 || now - lastSpokenAt >= 5000L
         // SAFE is only announced for classified objects, not for absence of observations.
         if (changed || (level != com.guideeye.app.fusion.ProjectedRiskEngine.Level.SAFE && overdue)) {
-            if (speech.speakRiskLevel(level)) {
+            if (speech.speakRiskLevel(level, direction?.azimuthDegrees)) {
                 lastSpokenRisk = level
                 lastSpokenAt = now
             }
@@ -114,7 +121,10 @@ class MainActivity : Activity() {
     private fun announceRisk(now: Long) {
         val cam = latestCameraLevel?.takeIf { latestCameraAt >= 0 && now - latestCameraAt <= 750 }
         val tof = latestTofLevel?.takeIf { latestTofAt >= 0 && now - latestTofAt <= 750 }
-        updateRiskSpeech(listOfNotNull(cam, tof).maxByOrNull { it.ordinal }, now)
+        val useTof = tof != null && (cam == null || tof.ordinal >= cam.ordinal)
+        val level = if (useTof) tof else cam
+        val direction = if (useTof) latestTofDirection else latestCameraDirection
+        updateRiskSpeech(level, direction, now)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -152,6 +162,10 @@ class MainActivity : Activity() {
                     if (frame == null || targets.isEmpty()) spatialAudio.invalidate()
                     else spatialAudio.offer(targets, frame.receivedAt)
                     val risks = tofRiskEngine.evaluate(approachTracker.update(frame), now)
+                    val leadTof = risks.sortedWith(IndependentTofRiskEngine.warningPriority).firstOrNull()
+                    latestTofDirection = leadTof?.let {
+                        ObjectDirection.fromTof(it.sensor, it.zones, it.distanceMm.toDouble(), orientation)
+                    }
                     latestTofLevel = when {
                         risks.any { it.level == IndependentTofRiskEngine.Level.DANGER } ->
                             com.guideeye.app.fusion.ProjectedRiskEngine.Level.DANGER
@@ -248,6 +262,7 @@ class MainActivity : Activity() {
         pendingLowerSince = -1L
         latestTofLevel = null
         latestTofAt = -1L
+        latestTofDirection = null
         approachTracker.reset()
         spatialAudio.invalidate()
     }
