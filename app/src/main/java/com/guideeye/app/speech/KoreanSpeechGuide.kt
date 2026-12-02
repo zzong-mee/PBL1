@@ -24,6 +24,7 @@ class KoreanSpeechGuide(context: Context, private val onStatus: (Int, Boolean) -
     private var warningDanger = false
     private var sequence = 0L
     private var pendingManual: Pair<Long, String>? = null
+    var onRiskVoiceActive: ((Boolean) -> Unit)? = null
     private var riskVoiceId: String? = null
     private var riskVoiceLevel = 0
     private var previousVoiceLanguage: Locale? = null
@@ -57,6 +58,7 @@ class KoreanSpeechGuide(context: Context, private val onStatus: (Int, Boolean) -
         warningTone?.stopTone()
         val id = "risk-level-${++sequence}"
         riskVoiceId = id
+        onRiskVoiceActive?.invoke(true)
         riskVoiceLevel = priority
         previousVoiceLanguage = Locale.KOREAN
         tts.language = Locale.US
@@ -75,6 +77,7 @@ class KoreanSpeechGuide(context: Context, private val onStatus: (Int, Boolean) -
         handler.post {
             if (!closed && id != null && riskVoiceId == id) {
                 riskVoiceId = null
+                onRiskVoiceActive?.invoke(false)
                 riskVoiceLevel = 0
                 val target = previousVoiceLanguage ?: Locale.KOREAN
                 previousVoiceLanguage = null
@@ -201,7 +204,7 @@ class KoreanSpeechGuide(context: Context, private val onStatus: (Int, Boolean) -
         }
     }
 
-    fun stop() { warningId = null; warningDanger = false; riskVoiceId = null; riskVoiceLevel = 0; pendingManual = null; stereo.stop(); warningTone?.stopTone(); engine?.stop(); engine?.language = Locale.KOREAN; engine?.setSpeechRate(1.0f) }
+    fun stop() { warningId = null; warningDanger = false; riskVoiceId = null; onRiskVoiceActive?.invoke(false); riskVoiceLevel = 0; pendingManual = null; stereo.stop(); warningTone?.stopTone(); engine?.stop(); engine?.language = Locale.KOREAN; engine?.setSpeechRate(1.0f) }
     fun close() {
         closed = true
         ready = false
