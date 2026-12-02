@@ -29,7 +29,8 @@ class KoreanSpeechGuide(context: Context, private val onStatus: (Int, Boolean) -
     private var previousVoiceLanguage: Locale? = null
 
     /** Speech-only automatic risk cue. DANGER may interrupt CAUTION or SAFE. */
-    fun speakRiskLevel(level: com.guideeye.app.fusion.ProjectedRiskEngine.Level): Boolean {
+    fun speakRiskLevel(level: com.guideeye.app.fusion.ProjectedRiskEngine.Level,
+                       azimuthDegrees: Double? = null): Boolean {
         if (closed || !ready) return false
         val priority = when (level) {
             com.guideeye.app.fusion.ProjectedRiskEngine.Level.DANGER -> 3
@@ -60,7 +61,12 @@ class KoreanSpeechGuide(context: Context, private val onStatus: (Int, Boolean) -
         previousVoiceLanguage = Locale.KOREAN
         tts.language = Locale.US
         tts.setSpeechRate(1.25f)
-        val accepted = tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS
+        val params = android.os.Bundle()
+        // Simple left/right balance for short spoken cues. Not a measured HRTF filter.
+        val angle = azimuthDegrees?.takeIf { it.isFinite() } ?: 0.0
+        val pan = kotlin.math.sin(Math.toRadians(angle)).coerceIn(-1.0, 1.0).toFloat()
+        params.putFloat(TextToSpeech.Engine.KEY_PARAM_PAN, pan)
+        val accepted = tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, id) == TextToSpeech.SUCCESS
         if (!accepted) finishRiskVoice(id)
         return accepted
     }
