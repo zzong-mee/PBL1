@@ -24,72 +24,6 @@ class KoreanSpeechGuide(context: Context, private val onStatus: (Int, Boolean) -
     private var warningDanger = false
     private var sequence = 0L
     private var pendingManual: Pair<Long, String>? = null
-    var onRiskVoiceActive: ((Boolean) -> Unit)? = null
-    private var riskVoiceId: String? = null
-    private var riskVoiceLevel = 0
-    private var previousVoiceLanguage: Locale? = null
-
-    /** Speech-only automatic risk cue. DANGER may interrupt CAUTION or SAFE. */
-    fun speakRiskLevel(level: com.guideeye.app.fusion.ProjectedRiskEngine.Level,
-                       azimuthDegrees: Double? = null): Boolean {
-        if (closed || !ready) return false
-        val priority = when (level) {
-            com.guideeye.app.fusion.ProjectedRiskEngine.Level.DANGER -> 3
-            com.guideeye.app.fusion.ProjectedRiskEngine.Level.CAUTION -> 2
-            com.guideeye.app.fusion.ProjectedRiskEngine.Level.SAFE -> 1
-        }
-        if (riskVoiceId != null && priority <= riskVoiceLevel) return false
-        val text = when (level) {
-            com.guideeye.app.fusion.ProjectedRiskEngine.Level.DANGER -> "Danger"
-            com.guideeye.app.fusion.ProjectedRiskEngine.Level.CAUTION -> "Caution"
-            com.guideeye.app.fusion.ProjectedRiskEngine.Level.SAFE -> "Safe"
-        }
-        val tts = engine ?: return false
-        val english = tts.isLanguageAvailable(Locale.US)
-        if (english < TextToSpeech.LANG_AVAILABLE) {
-            android.util.Log.w("ThirdEyeAudio", "English speech unavailable")
-            return false
-        }
-        // Restore Korean after the risk cue has completed; manual guidance stays Korean.
-        tts.stop()
-        warningId = null
-        warningDanger = false
-        stereo.stop()
-        warningTone?.stopTone()
-        val id = "risk-level-${++sequence}"
-        riskVoiceId = id
-        onRiskVoiceActive?.invoke(true)
-        riskVoiceLevel = priority
-        previousVoiceLanguage = Locale.KOREAN
-        tts.language = Locale.US
-        tts.setSpeechRate(1.25f)
-        val params = android.os.Bundle()
-        // Simple left/right balance for short spoken cues. Not a measured HRTF filter.
-        val angle = azimuthDegrees?.takeIf { it.isFinite() } ?: 0.0
-        val pan = kotlin.math.sin(Math.toRadians(angle)).coerceIn(-1.0, 1.0).toFloat()
-        params.putFloat(TextToSpeech.Engine.KEY_PARAM_PAN, pan)
-        val accepted = tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, id) == TextToSpeech.SUCCESS
-        if (!accepted) finishRiskVoice(id)
-        return accepted
-    }
-
-    private fun finishRiskVoice(id: String?) {
-        handler.post {
-            if (!closed && id != null && riskVoiceId == id) {
-                riskVoiceId = null
-                onRiskVoiceActive?.invoke(false)
-                riskVoiceLevel = 0
-                val target = previousVoiceLanguage ?: Locale.KOREAN
-                previousVoiceLanguage = null
-                engine?.language = target
-                engine?.setSpeechRate(1.0f)
-                val pending = pendingManual
-                pendingManual = null
-                if (pending != null && android.os.SystemClock.elapsedRealtime() - pending.first in 0..2000)
-                    speak(pending.second)
-            }
-        }
-    }
 
     fun canSpeakWarning(danger: Boolean): Boolean =
         !closed && (warningId == null || (danger && !warningDanger))
@@ -124,11 +58,11 @@ class KoreanSpeechGuide(context: Context, private val onStatus: (Int, Boolean) -
         }
         engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) { if (id != "button-label") report(R.string.tts_speaking) }
-            override fun onDone(id: String?) { finishRiskVoice(id); finishWarning(id); if (id != "button-label") report(R.string.tts_done) }
-            override fun onStop(id: String?, interrupted: Boolean) { finishRiskVoice(id); finishWarning(id) }
+            override fun onDone(id: String?) { finishWarning(id); if (id != "button-label") report(R.string.tts_done) }
+            override fun onStop(id: String?, interrupted: Boolean) { finishWarning(id) }
             @Deprecated("Required by Android API")
-            override fun onError(id: String?) { finishRiskVoice(id); finishWarning(id); report(R.string.tts_error) }
-            override fun onError(id: String?, code: Int) { finishRiskVoice(id); finishWarning(id); report(R.string.tts_error) }
+            override fun onError(id: String?) { finishWarning(id); report(R.string.tts_error) }
+            override fun onError(id: String?, code: Int) { finishWarning(id); report(R.string.tts_error) }
         })
     }
 
@@ -137,7 +71,7 @@ class KoreanSpeechGuide(context: Context, private val onStatus: (Int, Boolean) -
     }
 
     fun speak(message: String): Boolean {
-        if (!ready || closed || warningId != null || riskVoiceId != null) return false
+        if (!ready || closed || warningId != null) return false
         val accepted = engine?.speak(message, TextToSpeech.QUEUE_ADD, null, "guideeye-test") == TextToSpeech.SUCCESS
         if (!accepted) report(R.string.tts_error)
         return accepted
@@ -145,7 +79,7 @@ class KoreanSpeechGuide(context: Context, private val onStatus: (Int, Boolean) -
 
     fun speakManual(message: String): Boolean {
         if (!ready || closed) return false
-        if (warningId != null || riskVoiceId != null) {
+        if (warningId != null) {
             pendingManual = android.os.SystemClock.elapsedRealtime() to message
             return true
         }
@@ -197,14 +131,14 @@ class KoreanSpeechGuide(context: Context, private val onStatus: (Int, Boolean) -
 
     /** Each new contact replaces any previous label; it never executes the button action. */
     fun announceButton(name: String) {
-        if (ready && !closed && warningId == null && riskVoiceId == null) {
+        if (ready && !closed && warningId == null) {
             if (engine?.speak(name, TextToSpeech.QUEUE_FLUSH, null, "button-label") != TextToSpeech.SUCCESS) {
                 report(R.string.tts_error)
             }
         }
     }
 
-    fun stop() { warningId = null; warningDanger = false; riskVoiceId = null; onRiskVoiceActive?.invoke(false); riskVoiceLevel = 0; pendingManual = null; stereo.stop(); warningTone?.stopTone(); engine?.stop(); engine?.language = Locale.KOREAN; engine?.setSpeechRate(1.0f) }
+    fun stop() { warningId = null; warningDanger = false; pendingManual = null; stereo.stop(); warningTone?.stopTone(); engine?.stop() }
     fun close() {
         closed = true
         ready = false

@@ -63,6 +63,22 @@ class SelectiveSpatialPolicyTest {
         assertTrue(kotlin.math.abs(SweepVolume.gain(1400) - SweepVolume.gain(1401)) < .001f)
     }
 
+    @Test fun reservesOneSlotForPersonAndAvoidsRepeatingTheirCluster() {
+        val policy = SelectiveSpatialPolicy(nearestSurface = true)
+        val points = listOf(cell(0, 400, 40.0), cell(2, 600, 25.0), cell(4, 800, 10.0),
+            cell(6, 2100, -20.0), cell(7, 2150, -24.0))
+        val person = PriorityPerson(9, "A", setOf(6, 7), 2125, -22.0, 3.0, 100)
+        val selected = policy.select(points, 10, 10, 3, person)
+        assertEquals(listOf(2125, 400, 600), selected.map { it.rangeMm })
+        assertEquals(listOf(true, false, false), selected.map { it.isPerson })
+        assertEquals(-22.0, selected.first().azimuth, 0.001)
+        assertEquals(selected.first().id, policy.select(points, 20, 20, 3, person).first().id)
+        assertEquals(listOf(400, 600, 800), policy.select(points, 110, 110, 3, person).map { it.rangeMm })
+
+        val closePerson = person.copy(zones = setOf(0), rangeMm = 400)
+        assertEquals(listOf(400, 600, 800), policy.select(points, 30, 30, 3, closePerson).map { it.rangeMm })
+    }
+
     @Test fun nearestSurfaceSelectsUpToThreeClustersAndUsesTheClosestCellDirection() {
         val policy = SelectiveSpatialPolicy(nearestSurface = true)
         val points = listOf(

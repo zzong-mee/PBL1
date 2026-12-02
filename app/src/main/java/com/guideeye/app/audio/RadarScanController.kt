@@ -23,17 +23,12 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     private val schedule = SelectiveSweep()
     private var maximumRangeMm = 2000
     private var regions = emptyList<SelectiveSpatialPolicy.Region>()
-    private data class Sound(val direction: Int, val danger: Boolean = false, val durationMs: Int = 20, val human: Boolean = false)
+    private enum class CueType { RADAR, DISTANCE, PERSON, CAUTION, DANGER }
+    private data class Sound(val direction: Int, val type: CueType = CueType.RADAR)
     private data class Warning(val sound: Sound, val validUntil: Long)
     private var warning: Warning? = null
-    private var warningMuted = false
-    private var humanCells = emptyMap<Pair<String, Int>, Pair<Int, Long>>()
-    fun setHumanCells(cells: List<com.guideeye.app.fusion.ProjectedCellAssociator.CellMatch>) {
-        humanCells = cells.filter { it.classId == 0 }.associate {
-            ( (if (it.sensor == 0) "A" else "B") to it.zone) to (it.distanceMm to (it.observedAtMs + 500L))
-        }
-    }
     private var warningEndsAt = 0L
+    private var playingWarning: CueType? = null
     private var directions = emptyMap<Int, Sound>()
     private var playingRegion: Int? = null
     private val cache = linkedMapOf<Sound, ShortArray>()
@@ -67,21 +62,18 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         require(mm in 1..4000)
         maximumRangeMm = mm
     }
-    fun offer(values: List<SpatialTarget>, receivedAt: Long = 0L) {
+    internal fun offer(values: List<SpatialTarget>, receivedAt: Long = 0L,
+                       person: PriorityPerson? = null) {
         if(!enabled)return
         points=values.filter{it.validUntil>=SystemClock.elapsedRealtime()}
         val engine=bank ?: return
         val now = SystemClock.elapsedRealtime()
         val wanted = if (selective) {
             regions = selection.select(points.filter { it.point.rangeMm <= maximumRangeMm },
-                receivedAt, now, limit)
+                receivedAt, now, limit, person)
             directions = regions.associate {
-                val human = it.cells.count { cell ->
-                    humanCells[cell.sensor to cell.point.zone]?.let { match ->
-                        match.second >= now && kotlin.math.abs(match.first - cell.point.rangeMm) <= 200
-                    } == true
-                } * 2 >= it.cells.size
-                it.id to Sound(engine.nearest(it.azimuth, it.elevation), durationMs = 60, human = human)
+                val type = if (it.isPerson) CueType.PERSON else CueType.DISTANCE
+                it.id to Sound(engine.nearest(it.azimuth, it.elevation), type)
             }
             if (playingRegion != null && playingRegion !in directions) silence()
             directions.values.toSet()
@@ -90,20 +82,14 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         wanted.forEach { prepare(engine, it) }
     }
 
-    /** Suppress automatic beeps while spoken risk alerts are active. */
-    fun setWarningMuted(muted: Boolean) {
-        if (warningMuted == muted) return
-        warningMuted = muted
-        warning = null
-        warningEndsAt = 0L
-        schedule.reset()
-        silence()
-    }
-
-    fun warn(azimuth: Double, elevation: Double, validUntil: Long) {
+    fun warn(azimuth: Double, elevation: Double, validUntil: Long, danger: Boolean) {
         val engine = bank ?: return
-        if (!enabled || !selective || validUntil < SystemClock.elapsedRealtime()) return
-        val sound = Sound(engine.nearest(azimuth, elevation), danger = true)
+        val now = SystemClock.elapsedRealtime()
+        if (!enabled || !selective || validUntil < now) return
+        if (!danger && (warning?.sound?.type == CueType.DANGER ||
+                (playingWarning == CueType.DANGER && now < warningEndsAt))) return
+        val type = if (danger) CueType.DANGER else CueType.CAUTION
+        val sound = Sound(engine.nearest(azimuth, elevation), type)
         silence()
         schedule.reset()
         warningEndsAt = 0L
@@ -116,9 +102,13 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
             val generation = token
             worker.execute {
                 try {
-                    val rendered = if (sound.danger) engine.renderDanger(sound.direction)
-                        else if (sound.human) engine.renderHuman(sound.direction, sound.durationMs)
-                        else engine.render(sound.direction, sound.durationMs)
+                    val rendered = when (sound.type) {
+                        CueType.RADAR -> engine.render(sound.direction, 20)
+                        CueType.DISTANCE -> engine.render(sound.direction)
+                        CueType.PERSON -> engine.renderPerson(sound.direction)
+                        CueType.CAUTION -> engine.renderCaution(sound.direction)
+                        CueType.DANGER -> engine.renderDanger(sound.direction)
+                    }
                     main.post {
                         if(!closed && generation==token){
                             requested.remove(sound)
@@ -135,12 +125,12 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         playingRegion = null
     }
     fun invalidate(){
-        humanCells = emptyMap()
         points=emptyList();plan=emptySet()
         selection.reset()
         schedule.reset()
         warning = null
         warningEndsAt = 0L
+        playingWarning = null
         regions = emptyList()
         directions = emptyMap()
         silence()
@@ -211,7 +201,6 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         }
     }
     private fun playSelective(now: Long) {
-        if (warningMuted) return
         val urgent = warning
         if (urgent != null) {
             if (now > urgent.validUntil) {
@@ -220,12 +209,14 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
                 cache[urgent.sound]?.let { samples ->
                     play(samples, 1f)
                     warningEndsAt = SystemClock.elapsedRealtime() + durationMs(samples)
+                    playingWarning = urgent.sound.type
                     warning = null
                 }
                 return
             }
         }
         if (now < warningEndsAt) return
+        playingWarning = null
         val fresh = regions.filter { it.validUntil >= now }
         if (playingRegion != null && fresh.none { it.id == playingRegion }) silence()
         val next = schedule.next(fresh, now) { directions[it.id] in cache }

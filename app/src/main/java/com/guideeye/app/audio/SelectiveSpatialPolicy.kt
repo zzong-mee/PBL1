@@ -15,6 +15,11 @@ internal object SweepVolume {
     }
 }
 
+internal data class PriorityPerson(
+    val trackId: Long, val sensor: String, val zones: Set<Int>, val rangeMm: Int,
+    val azimuth: Double, val elevation: Double, val validUntil: Long
+)
+
 internal class SelectiveSpatialPolicy(private val nearestSurface: Boolean = false) {
     data class Region(
         val id: Int,
@@ -23,20 +28,24 @@ internal class SelectiveSpatialPolicy(private val nearestSurface: Boolean = fals
         val azimuth: Double,
         val elevation: Double,
         val validUntil: Long,
-        val observations: Int
+        val observations: Int,
+        val isPerson: Boolean = false
     )
 
     private var regions = emptyList<Region>()
     private var frameAt: Long? = null
     private var nextId = 0
+    private var personId: Pair<Long, Int>? = null
 
     fun reset() {
         regions = emptyList()
         frameAt = null
         nextId = 0
+        personId = null
     }
 
-    fun select(points: List<SpatialTarget>, receivedAt: Long, now: Long, limit: Int): List<Region> {
+    fun select(points: List<SpatialTarget>, receivedAt: Long, now: Long, limit: Int,
+               person: PriorityPerson? = null): List<Region> {
         val pending = points.filter { it.validUntil >= now && it.point.rangeMm in 1..4000 }.toMutableList()
         val previous = regions.filter { it.validUntil >= now }.toMutableList()
         val updated = mutableListOf<Region>()
@@ -67,7 +76,22 @@ internal class SelectiveSpatialPolicy(private val nearestSurface: Boolean = fals
         }
         regions = updated
         frameAt = receivedAt
-        if (nearestSurface) return updated.sortedBy { it.rangeMm }.take(limit)
+        if (nearestSurface) {
+            val nearest = updated.sortedBy { it.rangeMm }
+            val priority = person?.takeIf { it.validUntil >= now }
+            if (priority == null || limit == 0) {
+                personId = null
+                return nearest.take(limit)
+            }
+            val id = personId?.takeIf { it.first == priority.trackId }?.second
+                ?: nextId++.also { personId = priority.trackId to it }
+            val personRegion = Region(id, emptyList(), priority.rangeMm, priority.azimuth, priority.elevation,
+                priority.validUntil, 1, isPerson = true)
+            val otherRegions = nearest.filterNot { region ->
+                region.cells.any { it.sensor == priority.sensor && it.point.zone in priority.zones }
+            }
+            return listOf(personRegion) + otherRegions.take(limit - 1)
+        }
         val available = updated.toMutableList()
         val selected = mutableListOf<Region>()
         while (selected.size < limit && available.isNotEmpty()) {

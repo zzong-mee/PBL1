@@ -60,10 +60,26 @@ class TofProjectionTest {
         assertTrue(pcm.maxOf{abs(it.toInt())} in 1..19661)
         assertFalse(pcm.filterIndexed { i,_->i%2==0 }.toShortArray().contentEquals(pcm.filterIndexed { i,_->i%2==1 }.toShortArray()))
     }
+    @Test fun `person cue is a distinct single pulse with measured stereo direction`() {
+        val bytes = javaClass.getResourceAsStream("/kemar-spatial.bin")!!.use { it.readBytes() }
+        val bank = SpatialHrirBank(bytes)
+        val direction = bank.nearest(-25.0, 20.0)
+        val person = bank.renderPerson(direction)
+        val obstacle = bank.render(direction)
+        assertEquals(obstacle.size, person.size)
+        assertFalse(obstacle.contentEquals(person))
+        assertTrue((0 until person.size step 2).any { person[it] != person[it + 1] })
+        assertTrue(person.size < bank.renderDanger(direction).size)
+    }
+
     @Test fun `danger alert contains two identical directional pulses with a silent gap`() {
         val bytes = javaClass.getResourceAsStream("/kemar-spatial.bin")!!.use { it.readBytes() }
         val bank = SpatialHrirBank(bytes)
-        val pcm = bank.renderDanger(bank.nearest(-25.0, 20.0))
+        val direction = bank.nearest(-25.0, 20.0)
+        val pcm = bank.renderDanger(direction)
+        val caution = bank.renderCaution(direction)
+        assertEquals(pcm.size, caution.size)
+        assertFalse(pcm.contentEquals(caution))
         val pulseSamples = (44100 * 65 / 1000 + 511) * 2
         val gapSamples = 44100 * 55 / 1000 * 2
         assertEquals(pulseSamples * 2 + gapSamples, pcm.size)
@@ -71,6 +87,9 @@ class TofProjectionTest {
         assertTrue((0 until first.size step 2).any { first[it] != first[it + 1] })
         assertTrue(pcm.copyOfRange(pulseSamples, pulseSamples + gapSamples).all { it == 0.toShort() })
         assertArrayEquals(first, pcm.copyOfRange(pulseSamples + gapSamples, pcm.size))
+        assertTrue(caution.copyOfRange(pulseSamples, pulseSamples + gapSamples).all { it == 0.toShort() })
+        assertArrayEquals(caution.copyOfRange(0, pulseSamples),
+            caution.copyOfRange(pulseSamples + gapSamples, caution.size))
     }
     @Test fun `actual firmware writer fixture keeps the invalid first cell and valid last cell`() {
         val json=javaClass.getResourceAsStream("/tof-grid-packet.json")!!.bufferedReader().use { JSONObject(it.readText()) }
