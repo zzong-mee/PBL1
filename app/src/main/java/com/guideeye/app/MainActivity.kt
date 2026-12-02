@@ -2,6 +2,7 @@ package com.guideeye.app
 
 import android.app.Activity
 import android.media.AudioManager
+import com.guideeye.app.audio.PriorityPerson
 import com.guideeye.app.audio.RadarScanController
 import com.guideeye.app.audio.TofProjection
 import android.content.Intent
@@ -20,6 +21,7 @@ import com.guideeye.app.fusion.ApproachingObjectDanger
 import com.guideeye.app.fusion.IndependentTofRiskEngine
 import com.guideeye.app.fusion.TofApproachTracker
 import android.os.SystemClock
+import kotlin.math.roundToInt
 import com.guideeye.app.fusion.UnifiedWarningGate
 import com.guideeye.app.fusion.ObjectDirection
 import com.guideeye.app.fusion.TofOrientationSettings
@@ -50,11 +52,13 @@ class MainActivity : Activity() {
     private var fusionGrid: TofGridFrame? = null
     private val fusionTracker = ProjectedRangeTracker()
     private var fusionAt = -1L
+    private var priorityPerson: PriorityPerson? = null
 
     private fun resetFusion() {
         fusionGrid = null
         fusionTracker.reset()
         fusionAt = -1L
+        priorityPerson = null
     }
 
     private fun updateFusion(tracks: List<TwoStageObjectTracker.TrackedDetection>, received: Long) {
@@ -68,11 +72,43 @@ class MainActivity : Activity() {
             val measurements = ProjectedObjectDistance.estimate(cells)
             val estimates = fusionTracker.update(measurements, candidates.map { it.trackId }.toSet(), received, now)
             fusionAt = received
+            val previousPerson = priorityPerson
+            priorityPerson = measurements.asSequence()
+                .filter { it.classId == PERSON_CLASS_ID }
+                .minByOrNull { it.distanceMm }
+                ?.let { measurement ->
+                    val zones = measurement.supportingZones.toSet()
+                    ObjectDirection.fromTof(measurement.sensor, zones, measurement.distanceMm, orientation)
+                        ?.let { direction ->
+                            PriorityPerson(measurement.trackId, if (measurement.sensor == 0) "A" else "B",
+                                zones, measurement.distanceMm.roundToInt(), -direction.azimuthDegrees,
+                                direction.elevationDegrees, measurement.observedAtMs + 750)
+                        }
+                } ?: previousPerson?.takeIf { person ->
+                    person.validUntil >= now &&
+                        candidates.any { it.trackId == person.trackId && it.detection.classId == PERSON_CLASS_ID }
+                }
+            refreshSpatialAudio(now)
             dispatchWarning(cameraDanger(estimates), now)
         } catch (e: Exception) {
+            val latestGrid = fusionGrid
             resetFusion()
+            fusionGrid = latestGrid
+            refreshSpatialAudio(now)
             android.util.Log.e("ThirdEyeFusion", "Object range tracking failed", e)
         }
+    }
+
+    private fun refreshSpatialAudio(now: Long) {
+        val frame = fusionGrid
+        val targets = frame?.let { TofProjection.measuredTargets(it, orientation, now - it.receivedAt) }.orEmpty()
+        spatialInputUntil = targets.maxOfOrNull { it.validUntil } ?: -1L
+        if (frame == null || targets.isEmpty()) spatialAudio.invalidate()
+        else spatialAudio.offer(targets, frame.receivedAt, priorityPerson)
+    }
+
+    private companion object {
+        const val PERSON_CLASS_ID = 0
     }
 
     private fun cameraDanger(estimates: List<ProjectedRangeTracker.Estimate>) =
@@ -134,10 +170,7 @@ class MainActivity : Activity() {
                 if (foreground && !paused) {
                     if (frame == null) resetFusion() else fusionGrid = frame
                     val now = SystemClock.elapsedRealtime()
-                    val targets = frame?.let { TofProjection.measuredTargets(it, orientation, now - it.receivedAt) }.orEmpty()
-                    spatialInputUntil = targets.maxOfOrNull { it.validUntil } ?: -1L
-                    if (frame == null || targets.isEmpty()) spatialAudio.invalidate()
-                    else spatialAudio.offer(targets, frame.receivedAt)
+                    refreshSpatialAudio(now)
                     dispatchWarning(tofDanger(frame, now), now)
                 }
             }, onTracks = ::updateFusion)

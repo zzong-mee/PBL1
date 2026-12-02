@@ -60,14 +60,15 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         require(mm in 1..4000)
         maximumRangeMm = mm
     }
-    fun offer(values: List<SpatialTarget>, receivedAt: Long = 0L) {
+    internal fun offer(values: List<SpatialTarget>, receivedAt: Long = 0L,
+                       person: PriorityPerson? = null) {
         if(!enabled)return
         points=values.filter{it.validUntil>=SystemClock.elapsedRealtime()}
         val engine=bank ?: return
         val now = SystemClock.elapsedRealtime()
         val wanted = if (selective) {
             regions = selection.select(points.filter { it.point.rangeMm <= maximumRangeMm },
-                receivedAt, now, limit)
+                receivedAt, now, limit, person)
             directions = regions.associate {
                 it.id to Sound(engine.nearest(it.azimuth, it.elevation), durationMs = 60)
             }
