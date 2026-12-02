@@ -45,6 +45,10 @@ class MainActivity : Activity() {
     private val riskEngine = com.guideeye.app.fusion.ProjectedRiskEngine()
     private var lastSpokenRisk: com.guideeye.app.fusion.ProjectedRiskEngine.Level? = null
     private var lastSpokenAt = -1L
+    private var latestTofLevel: com.guideeye.app.fusion.ProjectedRiskEngine.Level? = null
+    private var latestTofAt = -1L
+    private var latestCameraLevel: com.guideeye.app.fusion.ProjectedRiskEngine.Level? = null
+    private var latestCameraAt = -1L
     private val approachTracker = TofApproachTracker()
     private val tofRiskEngine = IndependentTofRiskEngine()
     private var spatialInputUntil = -1L
@@ -58,6 +62,8 @@ class MainActivity : Activity() {
         fusionGrid = null
         fusionTracker.reset()
         riskEngine.reset()
+        latestCameraLevel = null
+        latestCameraAt = -1L
         fusionAt = -1L
     }
 
@@ -73,33 +79,14 @@ class MainActivity : Activity() {
             val estimates = fusionTracker.update(measurements, candidates.map { it.trackId }.toSet(), received, now)
             fusionAt = received
             val risks = riskEngine.evaluate(tracks, estimates, received, now)
-            updateRiskSpeech(risks.maxByOrNull { it.level.ordinal }?.level, now)
+            latestCameraLevel = risks.maxByOrNull { it.level.ordinal }?.level
+            latestCameraAt = now
+            announceRisk(now)
         } catch (e: Exception) {
             resetFusion()
             android.util.Log.e("ThirdEyeFusion", "Object range tracking failed", e)
         }
     }
-
-    private fun cameraDanger(estimates: List<ProjectedRangeTracker.Estimate>) =
-        estimates.filter(ApproachingObjectDanger::isDanger)
-            .sortedBy { it.ttcSeconds }
-            .mapNotNull { estimate ->
-                val measurement = estimate.measurement
-                val zones = measurement.supportingZones.toSet()
-                val direction = ObjectDirection.fromTof(
-                    measurement.sensor, zones, measurement.distanceMm, orientation) ?: return@mapNotNull null
-                UnifiedWarningGate.Candidate(true, measurement.observedAtMs, "",
-                    measurement.trackId, measurement.classId, measurement.sensor, zones, direction)
-            }
-    private fun tofDanger(frame: TofGridFrame?, now: Long) =
-        tofRiskEngine.evaluate(approachTracker.update(frame), now)
-            .filter { it.level == IndependentTofRiskEngine.Level.DANGER }
-            .mapNotNull { risk ->
-                val direction = ObjectDirection.fromTof(
-                    risk.sensor, risk.zones, risk.distanceMm.toDouble(), orientation) ?: return@mapNotNull null
-                UnifiedWarningGate.Candidate(true, risk.observedAtMs, "",
-                    sensor = risk.sensor, zones = risk.zones, direction = direction)
-            }
 
     private fun updateRiskSpeech(level: com.guideeye.app.fusion.ProjectedRiskEngine.Level?, now: Long) {
         if (!foreground || paused || level == null || !::speech.isInitialized) return
@@ -114,12 +101,10 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun dispatchWarning(candidates: List<UnifiedWarningGate.Candidate>, now: Long) {
-        if (!spatialAudio.enabled || now > spatialInputUntil) return
-        warningGate.offer(candidates, now)?.let { warning ->
-            val direction = checkNotNull(warning.direction)
-            updateRiskSpeech(com.guideeye.app.fusion.ProjectedRiskEngine.Level.DANGER, now)
-        }
+    private fun announceRisk(now: Long) {
+        val cam = latestCameraLevel?.takeIf { latestCameraAt >= 0 && now - latestCameraAt <= 750 }
+        val tof = latestTofLevel?.takeIf { latestTofAt >= 0 && now - latestTofAt <= 750 }
+        updateRiskSpeech(listOfNotNull(cam, tof).maxByOrNull { it.ordinal }, now)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -158,12 +143,14 @@ class MainActivity : Activity() {
                     if (frame == null || targets.isEmpty()) spatialAudio.invalidate()
                     else spatialAudio.offer(targets, frame.receivedAt)
                     val risks = tofRiskEngine.evaluate(approachTracker.update(frame), now)
-                    updateRiskSpeech(when {
+                    latestTofLevel = when {
                         risks.any { it.level == IndependentTofRiskEngine.Level.DANGER } ->
                             com.guideeye.app.fusion.ProjectedRiskEngine.Level.DANGER
                         risks.isNotEmpty() -> com.guideeye.app.fusion.ProjectedRiskEngine.Level.CAUTION
                         else -> null
-                    }, now)
+                    }
+                    latestTofAt = now
+                    announceRisk(now)
                 }
             }, onTracks = ::updateFusion)
         speech = KoreanSpeechGuide(this) { status, available ->
@@ -249,6 +236,8 @@ class MainActivity : Activity() {
         warningGate.reset()
         lastSpokenRisk = null
         lastSpokenAt = -1L
+        latestTofLevel = null
+        latestTofAt = -1L
         approachTracker.reset()
         spatialInputUntil = -1L
         spatialAudio.invalidate()
