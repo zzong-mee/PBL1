@@ -61,6 +61,7 @@ class MainActivity : Activity() {
 
     private fun resetFusion() {
         fusionGrid = null
+        if (::spatialAudio.isInitialized) spatialAudio.setHumanCells(emptyList())
         fusionTracker.reset()
         riskEngine.reset()
         latestCameraLevel = null
@@ -77,6 +78,8 @@ class MainActivity : Activity() {
             val candidates = tracks.filter { ApproachingObjectDanger.isCandidate(it.detection.classId) }
             val cells = ProjectedCellAssociator.associate(
                 candidates, fusionGrid, received, now, orientation.orientations, orientation.swap)
+            spatialAudio.setHumanCells(ProjectedCellAssociator.associate(
+                tracks, fusionGrid, received, now, orientation.orientations, orientation.swap))
             val measurements = ProjectedObjectDistance.estimate(cells)
             val estimates = fusionTracker.update(measurements, candidates.map { it.trackId }.toSet(), received, now)
             fusionAt = received
