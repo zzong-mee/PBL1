@@ -42,6 +42,9 @@ class MainActivity : Activity() {
     private var usbState = R.string.usb_idle
     private var cameraStatus = R.string.external_disconnected
     private val warningGate = UnifiedWarningGate()
+    private val riskEngine = com.guideeye.app.fusion.ProjectedRiskEngine()
+    private var lastSpokenRisk: com.guideeye.app.fusion.ProjectedRiskEngine.Level? = null
+    private var lastSpokenAt = -1L
     private val approachTracker = TofApproachTracker()
     private val tofRiskEngine = IndependentTofRiskEngine()
     private var spatialInputUntil = -1L
@@ -54,6 +57,7 @@ class MainActivity : Activity() {
     private fun resetFusion() {
         fusionGrid = null
         fusionTracker.reset()
+        riskEngine.reset()
         fusionAt = -1L
     }
 
@@ -68,7 +72,8 @@ class MainActivity : Activity() {
             val measurements = ProjectedObjectDistance.estimate(cells)
             val estimates = fusionTracker.update(measurements, candidates.map { it.trackId }.toSet(), received, now)
             fusionAt = received
-            dispatchWarning(cameraDanger(estimates), now)
+            val risks = riskEngine.evaluate(tracks, estimates, received, now)
+            updateRiskSpeech(risks.maxByOrNull { it.level.ordinal }?.level, now)
         } catch (e: Exception) {
             resetFusion()
             android.util.Log.e("ThirdEyeFusion", "Object range tracking failed", e)
@@ -96,11 +101,24 @@ class MainActivity : Activity() {
                     sensor = risk.sensor, zones = risk.zones, direction = direction)
             }
 
+    private fun updateRiskSpeech(level: com.guideeye.app.fusion.ProjectedRiskEngine.Level?, now: Long) {
+        if (!foreground || paused || level == null || !::speech.isInitialized) return
+        val changed = lastSpokenRisk != level
+        val overdue = lastSpokenAt < 0 || now - lastSpokenAt >= 5000L
+        // SAFE is only announced for classified objects, not for absence of observations.
+        if (changed || (level != com.guideeye.app.fusion.ProjectedRiskEngine.Level.SAFE && overdue)) {
+            if (speech.speakRiskLevel(level)) {
+                lastSpokenRisk = level
+                lastSpokenAt = now
+            }
+        }
+    }
+
     private fun dispatchWarning(candidates: List<UnifiedWarningGate.Candidate>, now: Long) {
         if (!spatialAudio.enabled || now > spatialInputUntil) return
         warningGate.offer(candidates, now)?.let { warning ->
             val direction = checkNotNull(warning.direction)
-            spatialAudio.warn(-direction.azimuthDegrees, direction.elevationDegrees, warning.observed + 750)
+            updateRiskSpeech(com.guideeye.app.fusion.ProjectedRiskEngine.Level.DANGER, now)
         }
     }
 
@@ -113,6 +131,7 @@ class MainActivity : Activity() {
         }
         spatialAudio.setMaximumRange(4000)
         spatialAudio.setLimit(3)
+        spatialAudio.setWarningMuted(true)
         introAnnounced = savedInstanceState?.getBoolean("introAnnounced", false) ?: false
         paused = savedInstanceState?.getBoolean("paused", false) ?: false
         updatePauseUi()
@@ -138,7 +157,13 @@ class MainActivity : Activity() {
                     spatialInputUntil = targets.maxOfOrNull { it.validUntil } ?: -1L
                     if (frame == null || targets.isEmpty()) spatialAudio.invalidate()
                     else spatialAudio.offer(targets, frame.receivedAt)
-                    dispatchWarning(tofDanger(frame, now), now)
+                    val risks = tofRiskEngine.evaluate(approachTracker.update(frame), now)
+                    updateRiskSpeech(when {
+                        risks.any { it.level == IndependentTofRiskEngine.Level.DANGER } ->
+                            com.guideeye.app.fusion.ProjectedRiskEngine.Level.DANGER
+                        risks.isNotEmpty() -> com.guideeye.app.fusion.ProjectedRiskEngine.Level.CAUTION
+                        else -> null
+                    }, now)
                 }
             }, onTracks = ::updateFusion)
         speech = KoreanSpeechGuide(this) { status, available ->
@@ -222,6 +247,8 @@ class MainActivity : Activity() {
     private fun resetObstacleState() {
         resetFusion()
         warningGate.reset()
+        lastSpokenRisk = null
+        lastSpokenAt = -1L
         approachTracker.reset()
         spatialInputUntil = -1L
         spatialAudio.invalidate()
