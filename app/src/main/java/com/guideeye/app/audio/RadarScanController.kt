@@ -26,6 +26,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     private data class Sound(val direction: Int, val danger: Boolean = false, val durationMs: Int = 20)
     private data class Warning(val sound: Sound, val validUntil: Long)
     private var warning: Warning? = null
+    private var warningMuted = false
     private var warningEndsAt = 0L
     private var directions = emptyMap<Int, Sound>()
     private var playingRegion: Int? = null
@@ -76,6 +77,16 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         } else RadarScanPolicy.candidates(points, now).values
             .map { Sound(engine.nearest(it.point.azimuthDegrees, it.point.elevationDegrees)) }.toSet()
         wanted.forEach { prepare(engine, it) }
+    }
+
+    /** Suppress automatic beeps while spoken risk alerts are active. */
+    fun setWarningMuted(muted: Boolean) {
+        if (warningMuted == muted) return
+        warningMuted = muted
+        warning = null
+        warningEndsAt = 0L
+        schedule.reset()
+        silence()
     }
 
     fun warn(azimuth: Double, elevation: Double, validUntil: Long) {
@@ -200,6 +211,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
                 return
             }
         }
+        if (warningMuted) return
         if (now < warningEndsAt) return
         val fresh = regions.filter { it.validUntil >= now }
         if (playingRegion != null && fresh.none { it.id == playingRegion }) silence()
