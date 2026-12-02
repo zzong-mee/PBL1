@@ -23,11 +23,12 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     private val schedule = SelectiveSweep()
     private var maximumRangeMm = 2000
     private var regions = emptyList<SelectiveSpatialPolicy.Region>()
-    private enum class CueType { RADAR, DISTANCE, PERSON, DANGER }
+    private enum class CueType { RADAR, DISTANCE, PERSON, CAUTION, DANGER }
     private data class Sound(val direction: Int, val type: CueType = CueType.RADAR)
     private data class Warning(val sound: Sound, val validUntil: Long)
     private var warning: Warning? = null
     private var warningEndsAt = 0L
+    private var playingWarning: CueType? = null
     private var directions = emptyMap<Int, Sound>()
     private var playingRegion: Int? = null
     private val cache = linkedMapOf<Sound, ShortArray>()
@@ -81,10 +82,14 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         wanted.forEach { prepare(engine, it) }
     }
 
-    fun warn(azimuth: Double, elevation: Double, validUntil: Long) {
+    fun warn(azimuth: Double, elevation: Double, validUntil: Long, danger: Boolean) {
         val engine = bank ?: return
-        if (!enabled || !selective || validUntil < SystemClock.elapsedRealtime()) return
-        val sound = Sound(engine.nearest(azimuth, elevation), CueType.DANGER)
+        val now = SystemClock.elapsedRealtime()
+        if (!enabled || !selective || validUntil < now) return
+        if (!danger && (warning?.sound?.type == CueType.DANGER ||
+                (playingWarning == CueType.DANGER && now < warningEndsAt))) return
+        val type = if (danger) CueType.DANGER else CueType.CAUTION
+        val sound = Sound(engine.nearest(azimuth, elevation), type)
         silence()
         schedule.reset()
         warningEndsAt = 0L
@@ -101,6 +106,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
                         CueType.RADAR -> engine.render(sound.direction, 20)
                         CueType.DISTANCE -> engine.render(sound.direction)
                         CueType.PERSON -> engine.renderPerson(sound.direction)
+                        CueType.CAUTION -> engine.renderCaution(sound.direction)
                         CueType.DANGER -> engine.renderDanger(sound.direction)
                     }
                     main.post {
@@ -124,6 +130,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         schedule.reset()
         warning = null
         warningEndsAt = 0L
+        playingWarning = null
         regions = emptyList()
         directions = emptyMap()
         silence()
@@ -202,12 +209,14 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
                 cache[urgent.sound]?.let { samples ->
                     play(samples, 1f)
                     warningEndsAt = SystemClock.elapsedRealtime() + durationMs(samples)
+                    playingWarning = urgent.sound.type
                     warning = null
                 }
                 return
             }
         }
         if (now < warningEndsAt) return
+        playingWarning = null
         val fresh = regions.filter { it.validUntil >= now }
         if (playingRegion != null && fresh.none { it.id == playingRegion }) silence()
         val next = schedule.next(fresh, now) { directions[it.id] in cache }

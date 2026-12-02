@@ -39,8 +39,12 @@ class SpatialHrirBank(bytes: ByteArray) {
 
     internal fun renderPerson(index: Int): ShortArray = renderTone(index, 880.0, 60)
 
-    internal fun renderDanger(index: Int): ShortArray {
-        val beep = renderTone(index, 1175.0, 65)
+    internal fun renderDanger(index: Int): ShortArray = renderWarning(index, 1175.0)
+
+    internal fun renderCaution(index: Int): ShortArray = renderWarning(index, 587.5)
+
+    private fun renderWarning(index: Int, frequencyHz: Double): ShortArray {
+        val beep = renderTone(index, frequencyHz, 65)
         val gapSamples = (44100 * 55 / 1000) * 2
         return ShortArray(beep.size * 2 + gapSamples).also { pair ->
             beep.copyInto(pair)

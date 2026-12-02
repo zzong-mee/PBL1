@@ -28,6 +28,7 @@ import com.guideeye.app.fusion.TofOrientationSettings
 import com.guideeye.app.fusion.ProjectedCellAssociator
 import com.guideeye.app.fusion.ProjectedObjectDistance
 import com.guideeye.app.fusion.ProjectedRangeTracker
+import com.guideeye.app.fusion.VisualExpansionTtcEstimator
 import com.guideeye.app.usb.TofGridFrame
 import com.guideeye.app.vision.TwoStageObjectTracker
 
@@ -51,12 +52,16 @@ class MainActivity : Activity() {
     private var orientation = TofOrientationSettings()
     private var fusionGrid: TofGridFrame? = null
     private val fusionTracker = ProjectedRangeTracker()
+    private val visualExpansion = VisualExpansionTtcEstimator()
+    private val lastTofMatchAt = mutableMapOf<Long, Long>()
     private var fusionAt = -1L
     private var priorityPerson: PriorityPerson? = null
 
     private fun resetFusion() {
         fusionGrid = null
         fusionTracker.reset()
+        visualExpansion.reset()
+        lastTofMatchAt.clear()
         fusionAt = -1L
         priorityPerson = null
     }
@@ -89,7 +94,7 @@ class MainActivity : Activity() {
                         candidates.any { it.trackId == person.trackId && it.detection.classId == PERSON_CLASS_ID }
                 }
             refreshSpatialAudio(now)
-            dispatchWarning(cameraDanger(estimates), now)
+            dispatchWarning(cameraDanger(estimates) + visualCaution(candidates, cells, received, now), now)
         } catch (e: Exception) {
             val latestGrid = fusionGrid
             resetFusion()
@@ -99,12 +104,41 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun visualCaution(tracks: List<TwoStageObjectTracker.TrackedDetection>,
+                              cells: List<ProjectedCellAssociator.CellMatch>, received: Long, now: Long):
+        List<UnifiedWarningGate.Candidate> {
+        val frame = fusionGrid
+        val synchronized = frame != null && frame.receivedAt in 0..now &&
+            listOf(frame.left, frame.right).any { grid ->
+                val measuredAt = frame.receivedAt - grid.ageAtReceiptMs
+                grid.ageAtReceiptMs in 0..750 && measuredAt in 0..now &&
+                    now - measuredAt <= 750 && kotlin.math.abs(received - measuredAt) <= 250
+            }
+        if (!synchronized) {
+            visualExpansion.reset()
+            return emptyList()
+        }
+        val byId = tracks.associateBy { it.trackId }
+        lastTofMatchAt.keys.retainAll(byId.keys)
+        for (cell in cells) lastTofMatchAt[cell.trackId] = received
+        val unmeasured = tracks.filter { track ->
+            lastTofMatchAt[track.trackId]?.let { received - it > 750 } ?: true
+        }
+        return visualExpansion.update(unmeasured, received).mapNotNull { estimate ->
+            val box = byId.getValue(estimate.trackId).detection
+            val direction = ObjectDirection.fromCamera(
+                (box.left + box.right) / 2.0, (box.top + box.bottom) / 2.0) ?: return@mapNotNull null
+            UnifiedWarningGate.Candidate(false, estimate.observedAtMs, "",
+                trackId = estimate.trackId, classId = estimate.classId, direction = direction)
+        }
+    }
+
     private fun refreshSpatialAudio(now: Long) {
         val frame = fusionGrid
         val targets = frame?.let { TofProjection.measuredTargets(it, orientation, now - it.receivedAt) }.orEmpty()
         spatialInputUntil = targets.maxOfOrNull { it.validUntil } ?: -1L
-        if (frame == null || targets.isEmpty()) spatialAudio.invalidate()
-        else spatialAudio.offer(targets, frame.receivedAt, priorityPerson)
+        if (frame == null) spatialAudio.invalidate()
+        else spatialAudio.offer(targets, frame.receivedAt, priorityPerson.takeIf { targets.isNotEmpty() })
     }
 
     private companion object {
@@ -133,10 +167,12 @@ class MainActivity : Activity() {
             }
 
     private fun dispatchWarning(candidates: List<UnifiedWarningGate.Candidate>, now: Long) {
-        if (!spatialAudio.enabled || now > spatialInputUntil) return
-        warningGate.offer(candidates, now)?.let { warning ->
+        if (!spatialAudio.enabled) return
+        val eligible = candidates.filter { !it.danger || now <= spatialInputUntil }
+        warningGate.offer(eligible, now)?.let { warning ->
             val direction = checkNotNull(warning.direction)
-            spatialAudio.warn(-direction.azimuthDegrees, direction.elevationDegrees, warning.observed + 750)
+            spatialAudio.warn(-direction.azimuthDegrees, direction.elevationDegrees,
+                warning.observed + 750, danger = warning.danger)
         }
     }
 
