@@ -23,10 +23,16 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     private val schedule = SelectiveSweep()
     private var maximumRangeMm = 2000
     private var regions = emptyList<SelectiveSpatialPolicy.Region>()
-    private data class Sound(val direction: Int, val danger: Boolean = false, val durationMs: Int = 20)
+    private data class Sound(val direction: Int, val danger: Boolean = false, val durationMs: Int = 20, val human: Boolean = false)
     private data class Warning(val sound: Sound, val validUntil: Long)
     private var warning: Warning? = null
     private var warningMuted = false
+    private var humanCells = emptyMap<Pair<String, Int>, Pair<Int, Long>>()
+    fun setHumanCells(cells: List<com.guideeye.app.fusion.ProjectedCellAssociator.CellMatch>) {
+        humanCells = cells.filter { it.classId == 0 }.associate {
+            ( (if (it.sensor == 0) "A" else "B") to it.zone) to (it.distanceMm to (it.observedAtMs + 500L))
+        }
+    }
     private var warningEndsAt = 0L
     private var directions = emptyMap<Int, Sound>()
     private var playingRegion: Int? = null
@@ -70,7 +76,12 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
             regions = selection.select(points.filter { it.point.rangeMm <= maximumRangeMm },
                 receivedAt, now, limit)
             directions = regions.associate {
-                it.id to Sound(engine.nearest(it.azimuth, it.elevation), durationMs = 60)
+                val human = it.cells.count { cell ->
+                    humanCells[cell.sensor to cell.point.zone]?.let { match ->
+                        match.second >= now && kotlin.math.abs(match.first - cell.point.rangeMm) <= 200
+                    } == true
+                } * 2 >= it.cells.size
+                it.id to Sound(engine.nearest(it.azimuth, it.elevation), durationMs = 60, human = human)
             }
             if (playingRegion != null && playingRegion !in directions) silence()
             directions.values.toSet()
@@ -106,6 +117,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
             worker.execute {
                 try {
                     val rendered = if (sound.danger) engine.renderDanger(sound.direction)
+                        else if (sound.human) engine.renderHuman(sound.direction, sound.durationMs)
                         else engine.render(sound.direction, sound.durationMs)
                     main.post {
                         if(!closed && generation==token){
@@ -123,6 +135,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         playingRegion = null
     }
     fun invalidate(){
+        humanCells = emptyMap()
         points=emptyList();plan=emptySet()
         selection.reset()
         schedule.reset()
