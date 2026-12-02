@@ -60,6 +60,18 @@ class TofProjectionTest {
         assertTrue(pcm.maxOf{abs(it.toInt())} in 1..19661)
         assertFalse(pcm.filterIndexed { i,_->i%2==0 }.toShortArray().contentEquals(pcm.filterIndexed { i,_->i%2==1 }.toShortArray()))
     }
+    @Test fun `person cue is a distinct single pulse with measured stereo direction`() {
+        val bytes = javaClass.getResourceAsStream("/kemar-spatial.bin")!!.use { it.readBytes() }
+        val bank = SpatialHrirBank(bytes)
+        val direction = bank.nearest(-25.0, 20.0)
+        val person = bank.renderPerson(direction)
+        val obstacle = bank.render(direction)
+        assertEquals(obstacle.size, person.size)
+        assertFalse(obstacle.contentEquals(person))
+        assertTrue((0 until person.size step 2).any { person[it] != person[it + 1] })
+        assertTrue(person.size < bank.renderDanger(direction).size)
+    }
+
     @Test fun `danger alert contains two identical directional pulses with a silent gap`() {
         val bytes = javaClass.getResourceAsStream("/kemar-spatial.bin")!!.use { it.readBytes() }
         val bank = SpatialHrirBank(bytes)

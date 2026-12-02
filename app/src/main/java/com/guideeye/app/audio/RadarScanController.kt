@@ -23,7 +23,8 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     private val schedule = SelectiveSweep()
     private var maximumRangeMm = 2000
     private var regions = emptyList<SelectiveSpatialPolicy.Region>()
-    private data class Sound(val direction: Int, val danger: Boolean = false, val durationMs: Int = 20)
+    private enum class CueType { RADAR, DISTANCE, PERSON, DANGER }
+    private data class Sound(val direction: Int, val type: CueType = CueType.RADAR)
     private data class Warning(val sound: Sound, val validUntil: Long)
     private var warning: Warning? = null
     private var warningEndsAt = 0L
@@ -70,7 +71,8 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
             regions = selection.select(points.filter { it.point.rangeMm <= maximumRangeMm },
                 receivedAt, now, limit, person)
             directions = regions.associate {
-                it.id to Sound(engine.nearest(it.azimuth, it.elevation), durationMs = 60)
+                val type = if (it.isPerson) CueType.PERSON else CueType.DISTANCE
+                it.id to Sound(engine.nearest(it.azimuth, it.elevation), type)
             }
             if (playingRegion != null && playingRegion !in directions) silence()
             directions.values.toSet()
@@ -82,7 +84,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     fun warn(azimuth: Double, elevation: Double, validUntil: Long) {
         val engine = bank ?: return
         if (!enabled || !selective || validUntil < SystemClock.elapsedRealtime()) return
-        val sound = Sound(engine.nearest(azimuth, elevation), danger = true)
+        val sound = Sound(engine.nearest(azimuth, elevation), CueType.DANGER)
         silence()
         schedule.reset()
         warningEndsAt = 0L
@@ -95,8 +97,12 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
             val generation = token
             worker.execute {
                 try {
-                    val rendered = if (sound.danger) engine.renderDanger(sound.direction)
-                        else engine.render(sound.direction, sound.durationMs)
+                    val rendered = when (sound.type) {
+                        CueType.RADAR -> engine.render(sound.direction, 20)
+                        CueType.DISTANCE -> engine.render(sound.direction)
+                        CueType.PERSON -> engine.renderPerson(sound.direction)
+                        CueType.DANGER -> engine.renderDanger(sound.direction)
+                    }
                     main.post {
                         if(!closed && generation==token){
                             requested.remove(sound)

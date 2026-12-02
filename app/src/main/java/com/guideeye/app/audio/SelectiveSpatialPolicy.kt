@@ -28,7 +28,8 @@ internal class SelectiveSpatialPolicy(private val nearestSurface: Boolean = fals
         val azimuth: Double,
         val elevation: Double,
         val validUntil: Long,
-        val observations: Int
+        val observations: Int,
+        val isPerson: Boolean = false
     )
 
     private var regions = emptyList<Region>()
@@ -85,7 +86,7 @@ internal class SelectiveSpatialPolicy(private val nearestSurface: Boolean = fals
             val id = personId?.takeIf { it.first == priority.trackId }?.second
                 ?: nextId++.also { personId = priority.trackId to it }
             val personRegion = Region(id, emptyList(), priority.rangeMm, priority.azimuth, priority.elevation,
-                priority.validUntil, 1)
+                priority.validUntil, 1, isPerson = true)
             val otherRegions = nearest.filterNot { region ->
                 region.cells.any { it.sensor == priority.sensor && it.point.zone in priority.zones }
             }

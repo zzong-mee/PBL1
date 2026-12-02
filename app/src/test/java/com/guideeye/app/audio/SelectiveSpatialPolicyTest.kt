@@ -70,6 +70,7 @@ class SelectiveSpatialPolicyTest {
         val person = PriorityPerson(9, "A", setOf(6, 7), 2125, -22.0, 3.0, 100)
         val selected = policy.select(points, 10, 10, 3, person)
         assertEquals(listOf(2125, 400, 600), selected.map { it.rangeMm })
+        assertEquals(listOf(true, false, false), selected.map { it.isPerson })
         assertEquals(-22.0, selected.first().azimuth, 0.001)
         assertEquals(selected.first().id, policy.select(points, 20, 20, 3, person).first().id)
         assertEquals(listOf(400, 600, 800), policy.select(points, 110, 110, 3, person).map { it.rangeMm })
