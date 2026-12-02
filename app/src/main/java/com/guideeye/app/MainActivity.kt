@@ -20,8 +20,6 @@ import com.guideeye.app.fusion.ApproachingObjectDanger
 import com.guideeye.app.fusion.IndependentTofRiskEngine
 import com.guideeye.app.fusion.TofApproachTracker
 import android.os.SystemClock
-import com.guideeye.app.fusion.UnifiedWarningGate
-import com.guideeye.app.fusion.ObjectDirection
 import com.guideeye.app.fusion.TofOrientationSettings
 import com.guideeye.app.fusion.ProjectedCellAssociator
 import com.guideeye.app.fusion.ProjectedObjectDistance
@@ -41,7 +39,6 @@ class MainActivity : Activity() {
     private lateinit var vision: ExternalVisionController
     private var usbState = R.string.usb_idle
     private var cameraStatus = R.string.external_disconnected
-    private val warningGate = UnifiedWarningGate()
     private val riskEngine = com.guideeye.app.fusion.ProjectedRiskEngine()
     private var lastSpokenRisk: com.guideeye.app.fusion.ProjectedRiskEngine.Level? = null
     private var lastSpokenAt = -1L
@@ -51,7 +48,6 @@ class MainActivity : Activity() {
     private var latestCameraAt = -1L
     private val approachTracker = TofApproachTracker()
     private val tofRiskEngine = IndependentTofRiskEngine()
-    private var spatialInputUntil = -1L
 
     private var orientation = TofOrientationSettings()
     private var fusionGrid: TofGridFrame? = null
@@ -139,7 +135,6 @@ class MainActivity : Activity() {
                     if (frame == null) resetFusion() else fusionGrid = frame
                     val now = SystemClock.elapsedRealtime()
                     val targets = frame?.let { TofProjection.measuredTargets(it, orientation, now - it.receivedAt) }.orEmpty()
-                    spatialInputUntil = targets.maxOfOrNull { it.validUntil } ?: -1L
                     if (frame == null || targets.isEmpty()) spatialAudio.invalidate()
                     else spatialAudio.offer(targets, frame.receivedAt)
                     val risks = tofRiskEngine.evaluate(approachTracker.update(frame), now)
@@ -233,13 +228,11 @@ class MainActivity : Activity() {
 
     private fun resetObstacleState() {
         resetFusion()
-        warningGate.reset()
         lastSpokenRisk = null
         lastSpokenAt = -1L
         latestTofLevel = null
         latestTofAt = -1L
         approachTracker.reset()
-        spatialInputUntil = -1L
         spatialAudio.invalidate()
     }
 
