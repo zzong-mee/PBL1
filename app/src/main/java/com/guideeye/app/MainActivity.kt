@@ -4,6 +4,7 @@ import android.app.Activity
 import android.media.AudioManager
 import com.guideeye.app.audio.PriorityPerson
 import com.guideeye.app.audio.RadarScanController
+import com.guideeye.app.audio.RiskLatencyLog
 import com.guideeye.app.audio.TofProjection
 import android.content.Intent
 import android.content.res.Configuration
@@ -48,6 +49,7 @@ class MainActivity : Activity() {
     private val approachTracker = TofApproachTracker()
     private val tofRiskEngine = IndependentTofRiskEngine()
     private var spatialInputUntil = -1L
+    private var measureRiskLatency = false
 
     private var orientation = TofOrientationSettings()
     private var fusionGrid: TofGridFrame? = null
@@ -94,7 +96,8 @@ class MainActivity : Activity() {
                         candidates.any { it.trackId == person.trackId && it.detection.classId == PERSON_CLASS_ID }
                 }
             refreshSpatialAudio(now)
-            dispatchWarning(cameraDanger(estimates) + visualCaution(candidates, cells, received, now), now)
+            dispatchWarning(cameraDanger(estimates) + visualCaution(candidates, cells, received, now),
+                now, received, "CAMERA")
         } catch (e: Exception) {
             val latestGrid = fusionGrid
             resetFusion()
@@ -141,7 +144,8 @@ class MainActivity : Activity() {
         else spatialAudio.offer(targets, frame.receivedAt, priorityPerson.takeIf { targets.isNotEmpty() })
     }
 
-    private companion object {
+    internal companion object {
+        const val EXTRA_MEASURE_RISK_LATENCY = "com.guideeye.app.MEASURE_RISK_LATENCY"
         const val PERSON_CLASS_ID = 0
     }
 
@@ -166,19 +170,26 @@ class MainActivity : Activity() {
                     sensor = risk.sensor, zones = risk.zones, direction = direction)
             }
 
-    private fun dispatchWarning(candidates: List<UnifiedWarningGate.Candidate>, now: Long) {
+    private fun dispatchWarning(candidates: List<UnifiedWarningGate.Candidate>, now: Long,
+                                inputReceivedAt: Long, source: String) {
         if (!spatialAudio.enabled) return
         val eligible = candidates.filter { !it.danger || now <= spatialInputUntil }
         warningGate.offer(eligible, now)?.let { warning ->
             val direction = checkNotNull(warning.direction)
+            val decidedAt = SystemClock.elapsedRealtime()
+            val onPlayback: ((Long, Long) -> Unit)? = if (measureRiskLatency) { queuedAt, playedAt ->
+                RiskLatencyLog.record(applicationContext, warning.danger, source, inputReceivedAt,
+                    decidedAt, queuedAt, playedAt)
+            } else null
             spatialAudio.warn(-direction.azimuthDegrees, direction.elevationDegrees,
-                warning.observed + 750, danger = warning.danger)
+                warning.observed + 750, danger = warning.danger, onPlayback = onPlayback)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        measureRiskLatency = intent.getBooleanExtra(EXTRA_MEASURE_RISK_LATENCY, false)
         volumeControlStream = AudioManager.STREAM_MUSIC
         spatialAudio = RadarScanController(this, selective = true, nearestSurface = true) { code, _, _ ->
             if (code == R.string.radar_ready && foreground && !paused) spatialAudio.start()
@@ -207,7 +218,8 @@ class MainActivity : Activity() {
                     if (frame == null) resetFusion() else fusionGrid = frame
                     val now = SystemClock.elapsedRealtime()
                     refreshSpatialAudio(now)
-                    dispatchWarning(tofDanger(frame, now), now)
+                    val risks = tofDanger(frame, now)
+                    if (frame != null) dispatchWarning(risks, now, frame.receivedAt, "TOF")
                 }
             }, onTracks = ::updateFusion)
         speech = KoreanSpeechGuide(this) { status, available ->
@@ -255,8 +267,12 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.listen_howto).setOnClickListener {
             speech.speak(getString(R.string.home_howto_message))
         }
-        findViewById<Button>(R.id.open_developer).setOnClickListener {
-            startActivity(Intent(this, DeveloperActivity::class.java))
+        findViewById<Button>(R.id.open_developer).apply {
+            if (measureRiskLatency) setText(R.string.main_test_finish)
+            setOnClickListener {
+                if (measureRiskLatency) finish()
+                else startActivity(Intent(this@MainActivity, DeveloperActivity::class.java))
+            }
         }
         listOf(R.id.listen_status, R.id.listen_help, R.id.listen_howto, R.id.open_developer).forEach {
             ButtonTouchFeedback.install(findViewById(it)) { name -> speech.announceButton(name) }

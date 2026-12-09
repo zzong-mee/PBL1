@@ -1,6 +1,7 @@
 package com.guideeye.app
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
@@ -422,6 +423,20 @@ class DeveloperActivity : Activity() {
             startPhoneCamera()
         }
         findViewById<Button>(R.id.back_to_user).setOnClickListener { finish() }
+        findViewById<Button>(R.id.main_function_test).setOnClickListener {
+            saveOrientation()
+            radar.stop()
+            selective.stop()
+            spatial.stop()
+            hrtf.stop()
+            measuredTest.stop()
+            distanceTone.stop()
+            speech.stop()
+            usb.stop()
+            phone.stop()
+            startActivity(Intent(this, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_MEASURE_RISK_LATENCY, true))
+        }
         val testButton = findViewById<Button>(R.id.speech_test)
         testButton.isEnabled = false
         speech = KoreanSpeechGuide(this) { status, ready ->
@@ -441,7 +456,7 @@ class DeveloperActivity : Activity() {
             mockEnabled = !mockEnabled
             updateMock()
         }
-        listOf(R.id.back_to_user, R.id.use_phone_camera, R.id.connect_usb, R.id.use_mock, R.id.toggle_mock, R.id.toggle_distance_tone, R.id.speech_test, R.id.hrtf_front, R.id.hrtf_back,
+        listOf(R.id.back_to_user, R.id.main_function_test, R.id.use_phone_camera, R.id.connect_usb, R.id.use_mock, R.id.toggle_mock, R.id.toggle_distance_tone, R.id.speech_test, R.id.hrtf_front, R.id.hrtf_back,
             R.id.hrtf_left, R.id.hrtf_right, R.id.hrtf_front_left, R.id.hrtf_front_right,
             R.id.hrtf_back_left, R.id.hrtf_back_right, R.id.hrtf_circle, R.id.hrtf_stop, R.id.tof_spatial_toggle, R.id.radar_toggle, R.id.selective_toggle).forEach {
             ButtonTouchFeedback.install(findViewById(it)) { name -> speech.announceButton(name) }
@@ -630,6 +645,10 @@ class DeveloperActivity : Activity() {
     override fun onStart() {
         super.onStart()
         foreground = true
+        RiskLatencyLog.readRecent(applicationContext) { log ->
+            if (foreground) findViewById<TextView>(R.id.risk_latency_log).text =
+                log ?: getString(R.string.risk_latency_log_error)
+        }
         window.decorView.post(gridFreshness)
         usb.start()
         updateMode()

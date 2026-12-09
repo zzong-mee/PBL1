@@ -26,6 +26,19 @@ class DeveloperActivityTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
+    @Test fun mainFunctionTestOpensMainActivityWithLatencyMeasurement() {
+        val controller = Robolectric.buildActivity(DeveloperActivity::class.java).setup()
+        val activity = controller.get()
+        activity.findViewById<Button>(R.id.main_function_test).performClick()
+
+        val launch = shadowOf(activity).nextStartedActivity
+        assertEquals(MainActivity::class.java.name, launch.component?.className)
+        assertEquals(true, launch.getBooleanExtra(MainActivity.EXTRA_MEASURE_RISK_LATENCY, false))
+
+        controller.pause().stop().destroy()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
     @Test fun changingEitherGridRotationRevokesMountConfirmation() {
         val controller = Robolectric.buildActivity(DeveloperActivity::class.java).setup()
         val activity = controller.get()

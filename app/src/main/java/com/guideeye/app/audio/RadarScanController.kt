@@ -25,7 +25,8 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     private var regions = emptyList<SelectiveSpatialPolicy.Region>()
     private enum class CueType { RADAR, DISTANCE, PERSON, CAUTION, DANGER }
     private data class Sound(val direction: Int, val type: CueType = CueType.RADAR)
-    private data class Warning(val sound: Sound, val validUntil: Long)
+    private data class Warning(val sound: Sound, val validUntil: Long, val queuedAt: Long,
+                               val onPlayback: ((Long, Long) -> Unit)?)
     private var warning: Warning? = null
     private var warningEndsAt = 0L
     private var playingWarning: CueType? = null
@@ -82,7 +83,8 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         wanted.forEach { prepare(engine, it) }
     }
 
-    fun warn(azimuth: Double, elevation: Double, validUntil: Long, danger: Boolean) {
+    fun warn(azimuth: Double, elevation: Double, validUntil: Long, danger: Boolean,
+             onPlayback: ((Long, Long) -> Unit)? = null) {
         val engine = bank ?: return
         val now = SystemClock.elapsedRealtime()
         if (!enabled || !selective || validUntil < now) return
@@ -93,7 +95,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         silence()
         schedule.reset()
         warningEndsAt = 0L
-        warning = Warning(sound, validUntil)
+        warning = Warning(sound, validUntil, now, onPlayback)
         prepare(engine, sound)
     }
 
@@ -208,9 +210,11 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
             } else {
                 cache[urgent.sound]?.let { samples ->
                     play(samples, 1f)
-                    warningEndsAt = SystemClock.elapsedRealtime() + durationMs(samples)
+                    val playedAt = SystemClock.elapsedRealtime()
+                    warningEndsAt = playedAt + durationMs(samples)
                     playingWarning = urgent.sound.type
                     warning = null
+                    urgent.onPlayback?.invoke(urgent.queuedAt, playedAt)
                 }
                 return
             }

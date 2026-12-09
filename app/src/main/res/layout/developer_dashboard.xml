@@ -9,6 +9,16 @@
         
 
         <LinearLayout style="@style/DashboardCard">
+            <Button android:id="@+id/main_function_test" style="@style/DashboardButton"
+                android:text="@string/main_function_test" />
+            <TextView android:id="@+id/risk_latency_heading" style="@style/DashboardHeading"
+                android:text="@string/risk_latency_heading" />
+            <TextView style="@style/DashboardText" android:text="@string/risk_latency_help" />
+            <TextView android:id="@+id/risk_latency_log" style="@style/DashboardText"
+                android:text="@string/risk_latency_empty" android:textIsSelectable="true" />
+        </LinearLayout>
+
+        <LinearLayout style="@style/DashboardCard">
             <TextView android:id="@+id/heading_camera" style="@style/DashboardHeading" android:text="@string/section_camera" />
             <TextView android:id="@+id/camera_status" style="@style/DashboardText" android:text="@string/camera_status" />
             <Button android:id="@+id/use_phone_camera" style="@style/DashboardButton" android:text="@string/phone_preview_start" />
