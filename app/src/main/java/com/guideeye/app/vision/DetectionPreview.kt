@@ -12,13 +12,18 @@ class DetectionPreview(context: Context, attrs: AttributeSet? = null) : View(con
     private var frame: Bitmap?=null
     private var detections=emptyList<Detection>()
     private var tracked=emptyList<TwoStageObjectTracker.TrackedDetection>()
+    private var motionLabels = emptyMap<Long, PreviewMotionLabels.Label>()
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth=3f;textSize=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,16f,resources.displayMetrics) }
     private val target=RectF()
     private var tof: com.guideeye.app.usb.TofGridFrame? = null
     private var orientations = listOf(0 to false, 0 to false)
     private var swapSensors = false
-    fun setTofOverlay(grid: com.guideeye.app.usb.TofGridFrame?, a: Pair<Int, Boolean>, b: Pair<Int, Boolean>, swap: Boolean) {
-        tof = grid; orientations = listOf(a,b); swapSensors = swap; invalidate()
+    fun setTofOverlay(grid: com.guideeye.app.usb.TofGridFrame?, a: Pair<Int, Boolean>,
+                      b: Pair<Int, Boolean>, swap: Boolean) {
+        tof = grid
+        orientations = listOf(a, b)
+        swapSensors = swap
+        invalidate()
     }
     private fun drawTof(canvas: Canvas, bounds: RectF) {
         val grid = tof ?: return
@@ -60,8 +65,17 @@ class DetectionPreview(context: Context, attrs: AttributeSet? = null) : View(con
         canvas.restore()
         postInvalidateDelayed(250)
     }
-    fun show(bitmap: Bitmap, items: List<Detection>, tracks: List<TwoStageObjectTracker.TrackedDetection> = emptyList()) { frame?.recycle();frame=bitmap;detections=items;tracked=tracks;invalidate() }
-    fun clear() { tof=null; frame?.recycle();frame=null;detections=emptyList();tracked=emptyList();invalidate() }
+    fun show(bitmap: Bitmap, items: List<Detection>,
+             tracks: List<TwoStageObjectTracker.TrackedDetection> = emptyList(),
+             labels: Map<Long, PreviewMotionLabels.Label> = emptyMap()) {
+        frame?.recycle()
+        frame = bitmap
+        detections = items
+        tracked = tracks
+        motionLabels = labels
+        invalidate()
+    }
+    fun clear() { tof=null; frame?.recycle();frame=null;detections=emptyList();tracked=emptyList();motionLabels=emptyMap();invalidate() }
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas);val bitmap=frame ?: return
         val scale=minOf(width.toFloat()/bitmap.width,height.toFloat()/bitmap.height)
@@ -84,6 +98,23 @@ class DetectionPreview(context: Context, attrs: AttributeSet? = null) : View(con
             val id = tracked.firstOrNull { it.detection == d }?.trackId
             val label = YoloXDetector.labels.getOrNull(d.classId) ?: "객체"
             canvas.drawText(if (id == null) label else "$label #$id",left+d.left*w, maxOf(top+paint.textSize,top+d.top*h),paint)
+            val motion = id?.let { motionLabels[it] }
+                ?.takeIf { it.validUntil >= android.os.SystemClock.elapsedRealtime() }
+            if (motion != null) {
+                val centerX = left + (d.left + d.right) * w / 2
+                val centerY = top + (d.top + d.bottom) * h / 2
+                val lines = listOfNotNull(motion.text, motion.detail)
+                val lineHeight = paint.fontSpacing
+                val textWidth = lines.maxOf { paint.measureText(it) }
+                val textX = (centerX - textWidth / 2).coerceIn(left, maxOf(left, left + w - textWidth))
+                val textY = centerY - (paint.ascent() + paint.descent() + lineHeight * (lines.size - 1)) / 2
+                val padding = 3 * resources.displayMetrics.density
+                paint.color = Color.argb(225, 0, 0, 0)
+                canvas.drawRect(textX - padding, textY + paint.ascent() - padding,
+                    textX + textWidth + padding, textY + lineHeight * (lines.size - 1) + paint.descent() + padding, paint)
+                paint.color = Color.WHITE
+                lines.forEachIndexed { index, line -> canvas.drawText(line, textX, textY + index * lineHeight, paint) }
+            }
         }
     }
     override fun onDetachedFromWindow() { clear();super.onDetachedFromWindow() }

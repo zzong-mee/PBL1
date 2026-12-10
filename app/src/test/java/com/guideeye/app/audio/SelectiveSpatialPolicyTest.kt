@@ -41,7 +41,9 @@ class SelectiveSpatialPolicyTest {
         assertEquals(at(50.0), sweep.next(regions, 0) { true })
         sweep.played(0, 80)
         assertNull(sweep.next(regions, 79) { true })
-        assertEquals(at(49.0), sweep.next(regions, 80) { true })
+        var scheduledAt = -1L
+        assertEquals(at(49.0), sweep.next(regions, 80, onScheduled = { scheduledAt = it }) { true })
+        assertEquals(10L, scheduledAt)
         sweep.played(80, 80)
         assertNull(sweep.next(regions, 999) { true })
         assertEquals(at(-50.0), sweep.next(regions, 1000) { true })

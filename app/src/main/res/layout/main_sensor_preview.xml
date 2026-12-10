@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:background="@drawable/bg_surface" android:padding="4dp">
+    <FrameLayout android:id="@+id/main_camera_frame" android:layout_width="match_parent"
+        android:layout_height="240dp">
+        <com.guideeye.app.vision.DetectionPreview android:id="@+id/main_camera_preview"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:importantForAccessibility="no" />
+        <TextView android:id="@+id/main_camera_placeholder" style="@style/DashboardText"
+            android:layout_gravity="center" android:gravity="center" android:text="@string/main_preview_waiting" />
+    </FrameLayout>
+    <TextView android:id="@+id/main_tof_preview_status" style="@style/DashboardText"
+        android:text="@string/main_tof_status_waiting" />
+    <Button android:id="@+id/main_test_camera_toggle" style="@style/DashboardButton"
+        android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="48dp"
+        android:text="@string/main_test_use_phone_camera" android:textSize="14sp" android:visibility="gone" />
+    <LinearLayout android:id="@+id/main_tof_matrices" android:layout_width="match_parent"
+        android:layout_height="200dp" android:orientation="horizontal" android:baselineAligned="false">
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center_horizontal">
+            <TextView style="@style/DashboardText" android:gravity="center"
+                android:text="@string/main_preview_tof_a" />
+            <com.guideeye.app.usb.TofMatrixPreview android:id="@+id/main_tof_a"
+                android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:importantForAccessibility="no" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:orientation="vertical" android:gravity="center_horizontal">
+            <TextView style="@style/DashboardText" android:gravity="center"
+                android:text="@string/main_preview_tof_b" />
+            <com.guideeye.app.usb.TofMatrixPreview android:id="@+id/main_tof_b"
+                android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:importantForAccessibility="no" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

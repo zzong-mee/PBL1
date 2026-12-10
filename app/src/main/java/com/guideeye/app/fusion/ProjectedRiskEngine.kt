@@ -3,9 +3,9 @@ package com.guideeye.app.fusion
 import com.guideeye.app.vision.TwoStageObjectTracker
 import kotlin.math.*
 
-/** Experimental image-space risk heuristic. SAFE means low estimated risk, not verified safety. */
+/** Experimental diagnostic view of the shared TTC risk bands and image-space signals. */
 class ProjectedRiskEngine {
-    enum class Level { SAFE, CAUTION, DANGER }
+    enum class Level { UNKNOWN, SAFE, CAUTION, DANGER }
     data class Risk(val trackId: Long, val classId: Int,
         val estimate: ProjectedRangeTracker.Estimate?, val mobility: ObjectMobility.Type,
         val level: Level, val conservativeDistanceMm: Double?, val reason: String,
@@ -59,9 +59,10 @@ class ProjectedRiskEngine {
             val distance = e?.let { min(it.measurement.distanceMm,it.filteredDistanceMm) }
             val mobility = ObjectMobility.classify(d.classId)
             val vt = visualTtc[track.trackId]?.ttcSeconds
-            val closing = e?.closingMmPerSecond?.takeIf { e.samples>=3 && it.isFinite() && it>=0 }
-            val mt = e?.ttcSeconds?.takeIf { closing!=null && it.isFinite() && it>=0 }
-            val ttc = listOfNotNull(vt,mt).minOrNull()
+            val closing = e?.closingMmPerSecond?.takeIf { e.samples >= 3 && it.isFinite() && it > 0 }
+            val mt = e?.ttcSeconds?.takeIf { closing != null && it.isFinite() && it > 0 }
+            val visualOnly = e == null
+            val ttc = if (visualOnly) vt else mt
             var score = if(mobility==ObjectMobility.Type.TYPE_2) 0 else 1
             if(predicted>=.25) score+=2
             if(scale>=.25) score++
@@ -70,16 +71,18 @@ class ProjectedRiskEngine {
             if(ttc!=null && ttc<=3) score+=2
             if(distance!=null && distance<=2000) score++
             if(closing!=null && closing>=800) score+=2
-            val immediate = distance!=null && mobility!=ObjectMobility.Type.TYPE_2
-            val level = when {
-                immediate -> Level.DANGER
-                predicted>=.25 && (score>=6 || (distance!=null && distance<=1000) ||
-                    (ttc!=null && ttc<=3)) -> Level.DANGER
-                score>=2 || old==null || distance==null -> Level.CAUTION
-                else -> Level.SAFE
+            val level = when (TtcRiskPolicy.classify(ttc, visualOnly)) {
+                TtcRiskPolicy.Level.UNKNOWN -> Level.UNKNOWN
+                TtcRiskPolicy.Level.SAFE -> Level.SAFE
+                TtcRiskPolicy.Level.CAUTION -> Level.CAUTION
+                TtcRiskPolicy.Level.DANGER -> Level.DANGER
             }
-            Risk(track.trackId,d.classId,e,mobility,level,distance,
-                if(immediate) "NEAR_MOBILE_OR_UNKNOWN" else "COMPOSITE",
+            val reason = when {
+                ttc == null -> "TTC_UNAVAILABLE"
+                visualOnly -> "VISUAL_TTC"
+                else -> "MEASURED_TTC"
+            }
+            Risk(track.trackId,d.classId,e,mobility,level,distance,reason,
                 vt,expansion,path,predicted,score,
                 ObjectDirection.fromCamera(x, (d.top+d.bottom)/2.0))
         }.sortedWith(compareByDescending<Risk> { it.level.ordinal }

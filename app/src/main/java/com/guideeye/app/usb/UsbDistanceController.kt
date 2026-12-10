@@ -23,7 +23,8 @@ class UsbDistanceController(
     private val jpeg: (ByteArray, Long) -> Unit = { _, _ -> },
     private val sensor: (Int?, Int?) -> Unit = { _, _ -> },
     private val sensorError: (Boolean) -> Unit = {},
-    private val grid: (TofGridFrame?) -> Unit = {}
+    private val grid: (TofGridFrame?) -> Unit = {},
+    private val gridStatus: (Int, String?) -> Unit = { _, _ -> }
 ) {
     private val manager = context.getSystemService(UsbManager::class.java)
     private val main = Handler(Looper.getMainLooper())
@@ -159,13 +160,21 @@ class UsbDistanceController(
                                 }
                                 val left = mm("left_mm") ?: zoneMinimum("left_zones_mm")
                                 val right = mm("right_mm") ?: zoneMinimum("right_zones_mm")
-                                val tofFailed = json.optString("tof_error").isNotEmpty()
-                                val gridFrame=TofGridFrame.parse(json,SystemClock.elapsedRealtime())
+                                val tofError = json.optString("tof_error").takeIf { it.isNotBlank() }?.take(160)
+                                val tofFailed = tofError != null
+                                val gridFrame = TofGridFrame.parse(json, SystemClock.elapsedRealtime())
+                                val state = when {
+                                    tofFailed -> R.string.main_tof_status_firmware_error
+                                    !json.has("grid_size") -> R.string.main_tof_status_legacy_packet
+                                    gridFrame == null -> R.string.main_tof_status_invalid_packet
+                                    else -> R.string.main_tof_status_empty_packet
+                                }
                                 lastValid = SystemClock.elapsedRealtime()
                                 receivedValid = true
                                 emit(token) {
                                     status(R.string.usb_receiving)
                                     sensorError(tofFailed)
+                                    gridStatus(state, tofError)
                                     grid(gridFrame)
                                     sensor(left, right)
                                     if (left != null && right != null) reading(DistanceReading(left / 1000f, right / 1000f))
@@ -178,6 +187,9 @@ class UsbDistanceController(
                                 lastValid = SystemClock.elapsedRealtime()
                                 receivedValid = true
                                 emit(token) { status(R.string.external_camera_error) }
+                            }
+                            if (json.optString("tof") == "grid_packet_too_large") {
+                                emit(token) { gridStatus(R.string.main_tof_status_invalid_packet, null); grid(null) }
                             }
                         }
                         2 -> if (payload.size >= 4 && payload[0] == 0xff.toByte() && payload[1] == 0xd8.toByte()) {

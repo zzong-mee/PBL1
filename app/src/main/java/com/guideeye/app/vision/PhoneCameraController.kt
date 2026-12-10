@@ -14,7 +14,8 @@ import com.guideeye.app.R
 /** Foreground-only rear camera adapter. JPEG frames reuse the existing bounded inference worker. */
 class PhoneCameraController(private val activity: Activity, private val status: (Int) -> Unit,
     result: (android.graphics.Bitmap, List<Detection>, Long) -> Unit = { bitmap, _, _ -> bitmap.recycle() },
-    onTracks: (List<TwoStageObjectTracker.TrackedDetection>, Long) -> Unit = { _, _ -> }) {
+    onTracks: (List<TwoStageObjectTracker.TrackedDetection>, Long) -> Unit = { _, _ -> },
+    private val useFusionAspect: Boolean = false) {
     private val main = Handler(activity.mainLooper)
     private val vision = ExternalVisionController(activity, { code ->
         status(if (code == R.string.external_vision_ready) R.string.phone_ready else code)
@@ -63,7 +64,8 @@ class PhoneCameraController(private val activity: Activity, private val status: 
                         val buffer = image.planes[0].buffer
                         val bytes = ByteArray(buffer.remaining()); buffer.get(bytes)
                         lastFrame = SystemClock.elapsedRealtime()
-                        vision.acceptJpeg(bytes, lastFrame, respectExif = true)
+                        vision.acceptJpeg(bytes, lastFrame, respectExif = true,
+                            useFusionAspect = useFusionAspect)
                     }
                 } finally { image.close() }
             }, main)

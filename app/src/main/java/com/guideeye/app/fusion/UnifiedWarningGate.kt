@@ -6,7 +6,8 @@ class UnifiedWarningGate {
         val danger: Boolean, val observed: Long, val message: String,
         val trackId: Long? = null, val classId: Int? = null,
         val sensor: Int? = null, val zones: Set<Int> = emptySet(),
-        val direction: ObjectDirection.Direction? = null
+        val direction: ObjectDirection.Direction? = null,
+        val ttcSeconds: Double? = null
     )
     private data class Record(val candidate: Candidate, val announced: Long)
     private val records = mutableListOf<Record>()

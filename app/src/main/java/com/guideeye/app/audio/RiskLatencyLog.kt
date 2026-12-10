@@ -18,15 +18,29 @@ internal object RiskLatencyLog {
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    fun record(context: Context, danger: Boolean, source: String, receivedAt: Long,
-               decidedAt: Long, queuedAt: Long, playedAt: Long) {
+    data class Sample(val event: String, val source: String, val receivedAt: Long,
+                      val decidedAt: Long, val queuedAt: Long, val playedAt: Long,
+                      val scheduledAt: Long? = null, val ttcSeconds: Double? = null) {
+        fun format(): String {
+            val scheduled = scheduledAt?.let {
+                " | 스캔 예정 대기 ${(it - queuedAt).coerceAtLeast(0)} ms" +
+                    " | 예정 이후 ${(playedAt - maxOf(it, queuedAt)).coerceAtLeast(0)} ms"
+            }.orEmpty()
+            val ttc = ttcSeconds?.let { " | TTC %.2f초".format(Locale.ROOT, it) }.orEmpty()
+            return "$event $source$ttc | 전체 ${playedAt - receivedAt} ms | " +
+                "수신~판정 ${decidedAt - receivedAt} ms | 판정~대기열 ${queuedAt - decidedAt} ms | " +
+                "대기열~재생 요청 ${playedAt - queuedAt} ms" + scheduled
+        }
+    }
+
+    fun recordInterval(context: Context, samples: List<Sample>, paused: Boolean, partial: Boolean = false) {
         val date = System.currentTimeMillis()
         worker.execute {
-            val level = if (danger) "DANGER" else "CAUTION"
             val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.ROOT).format(Date(date))
-            val entry = "$time  $level  $source | 전체 ${playedAt - receivedAt} ms | " +
-                "수신~판정 ${decidedAt - receivedAt} ms | 판정~대기열 ${queuedAt - decidedAt} ms | " +
-                "대기열~재생 요청 ${playedAt - queuedAt} ms"
+            val period = if (partial) "종료 구간" else "1초 구간"
+            val summary = if (samples.isNotEmpty()) samples.joinToString("\t") { it.format() }
+                else if (paused) "PAUSED · 일시정지" else "IDLE · 재생 이벤트 없음"
+            val entry = "$time  $period\t$summary"
             Log.i("ThirdEyeRiskLatency", entry)
             runCatching {
                 val file = File(context.filesDir, FILE_NAME)
@@ -44,7 +58,7 @@ internal object RiskLatencyLog {
             val result = runCatching {
                 val file = File(context.filesDir, FILE_NAME)
                 if (!file.exists()) context.getString(R.string.risk_latency_empty)
-                else file.readLines().takeLast(DISPLAY_COUNT).asReversed().joinToString("\n\n")
+                else file.readLines().takeLast(DISPLAY_COUNT).asReversed().joinToString("\n\n") { it.replace('\t', '\n') }
                     .ifBlank { context.getString(R.string.risk_latency_empty) }
             }.getOrNull()
             main.post { onResult(result) }

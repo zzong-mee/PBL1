@@ -66,7 +66,7 @@
     <string name="operation_waiting">중앙 물체 인식 준비 중</string>
     <string name="home_status_label">현재 상태</string>
     <string name="listen_howto">사용 방법 듣기</string>
-    <string name="home_howto_message">중앙의 큰 버튼은 중앙 물체 듣기입니다. 버튼에 손가락을 대면 이름과 진동을 안내하고, 손을 떼면 실행합니다. 취소하려면 버튼 밖으로 손가락을 옮긴 뒤 떼세요. 아래 버튼은 일시정지와 다시 시작, 사용 방법 듣기입니다. 가까운 장애물 영역을 최대 세 곳 골라 왼쪽부터 안내합니다. 가까운 장애물 소리는 크고, 멀수록 작습니다. 카메라에서 접근이 의심되면 해당 방향에서 낮은 비프가 두 번, 위험이 확인되면 높은 비프가 두 번 울립니다.</string>
+    <string name="home_howto_message">중앙의 큰 버튼은 중앙 물체 듣기입니다. 버튼에 손가락을 대면 이름과 진동을 안내하고, 손을 떼면 실행합니다. 취소하려면 버튼 밖으로 손가락을 옮긴 뒤 떼세요. 아래 버튼은 일시정지와 다시 시작, 사용 방법 듣기입니다. 가까운 장애물 영역을 최대 세 곳 골라 왼쪽부터 안내합니다. 가까운 장애물 소리는 크고, 멀수록 작습니다. 주의는 해당 방향에서 높은 비프 한 번, 위험은 높은 비프 두 번으로 알립니다.</string>
     <string name="operation_paused">일시정지됨</string>
     <string name="central_object_paused">일시정지 상태입니다. 다시 시작 버튼을 눌러 일시정지를 해제해주세요.</string>
     <string name="operation_paused_message">일시정지했습니다.</string>
@@ -182,8 +182,25 @@
     <string name="selective_active">선택 영역 %1$d개 · 재생 %2$d회</string>
     <string name="main_function_test">메인 기능 확인</string>
     <string name="main_test_finish">측정 종료 · 로그 보기</string>
-    <string name="risk_latency_heading">위험 경고 지연 로그</string>
-    <string name="risk_latency_help">메인 기능 확인을 시작하고 경고를 재현한 뒤 돌아오세요. 최근 경고 20건의 앱 수신부터 오디오 재생 요청까지의 시간을 표시합니다.</string>
-    <string name="risk_latency_empty">기록된 경고가 없습니다.</string>
+    <string name="risk_latency_heading">동작별 지연 로그</string>
+    <string name="risk_latency_help">메인 기능 확인을 시작한 뒤 돌아오세요. 최근 20초 구간의 일반 HRTF, Caution, Danger 및 무음 구간을 표시합니다. 지연은 앱 수신부터 오디오 재생 요청까지입니다.</string>
+    <string name="risk_latency_empty">기록된 측정 구간이 없습니다.</string>
     <string name="risk_latency_log_error">지연 로그 파일을 읽을 수 없습니다.</string>
+    <string name="main_preview_show">미리보기 열기</string>
+    <string name="main_preview_hide">미리보기 닫기</string>
+    <string name="main_preview_waiting">USB 카메라 영상 대기 중</string>
+    <string name="main_preview_tof_a">ToF A (mm)</string>
+    <string name="main_preview_tof_b">ToF B (mm)</string>
+    <string name="main_test_use_phone_camera">휴대폰 카메라 + USB ToF</string>
+    <string name="main_test_use_usb_camera">외부 USB 카메라로 전환</string>
+    <string name="main_test_phone_waiting">휴대폰 카메라 영상 대기 중</string>
+    <string name="main_test_camera_permission_rationale">이 테스트에서 휴대폰 카메라를 쓰려면 카메라 권한이 필요합니다. ToF 거리는 계속 USB 센서에서 읽습니다.</string>
+    <string name="main_test_camera_permission_continue">권한 요청</string>
+    <string name="main_test_camera_settings">앱 설정 열기</string>
+    <string name="main_tof_status_waiting">USB ToF · 8×8 거리 패킷을 아직 받지 못했습니다.</string>
+    <string name="main_tof_status_firmware_error">USB ToF · 센서 오류 %1$s</string>
+    <string name="main_tof_status_legacy_packet">USB ToF · 거리 패킷에 8×8 격자가 없습니다.</string>
+    <string name="main_tof_status_invalid_packet">USB ToF · 8×8 격자 패킷을 읽을 수 없습니다.</string>
+    <string name="main_tof_status_empty_packet">USB ToF · 8×8 격자 수신, 유효한 거리값 없음</string>
+    <string name="main_tof_status_live">USB ToF · A %1$d칸 / B %2$d칸 · 거리 연결 박스 %3$d개</string>
 </resources>

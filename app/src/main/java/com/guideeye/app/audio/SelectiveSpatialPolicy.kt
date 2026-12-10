@@ -17,7 +17,8 @@ internal object SweepVolume {
 
 internal data class PriorityPerson(
     val trackId: Long, val sensor: String, val zones: Set<Int>, val rangeMm: Int,
-    val azimuth: Double, val elevation: Double, val validUntil: Long
+    val azimuth: Double, val elevation: Double, val validUntil: Long,
+    val cameraReceivedAt: Long = -1L
 )
 
 internal class SelectiveSpatialPolicy(private val nearestSurface: Boolean = false) {
@@ -127,6 +128,7 @@ internal class SelectiveSweep {
     private var availableAt = 0L
 
     fun next(regions: List<SelectiveSpatialPolicy.Region>, now: Long,
+             onScheduled: (Long) -> Unit = {},
              ready: (SelectiveSpatialPolicy.Region) -> Boolean): SelectiveSpatialPolicy.Region? {
         if (now < availableAt) return null
         val fresh = regions.filter { it.validUntil >= now }.associateBy { it.id }
@@ -148,6 +150,7 @@ internal class SelectiveSweep {
             if (now < cue.at) return null
             if (ready(region)) {
                 pending.removeFirst()
+                onScheduled(cue.at)
                 return region
             }
             if (now < checkNotNull(startedAt) + SWEEP_MS) return null

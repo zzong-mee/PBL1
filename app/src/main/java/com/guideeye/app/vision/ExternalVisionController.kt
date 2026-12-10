@@ -17,7 +17,8 @@ class ExternalVisionController(context: Context, private val status: (Int) -> Un
     private val result: (Bitmap,List<Detection>,Long) -> Unit = { bitmap,_,_ -> bitmap.recycle() },
     private val onGrid: (TofGridFrame?) -> Unit = {},
     private val onDetections: (List<Detection>,Long) -> Unit = { _,_ -> },
-    private val onTracks: (List<TwoStageObjectTracker.TrackedDetection>,Long) -> Unit = { _,_ -> }) {
+    private val onTracks: (List<TwoStageObjectTracker.TrackedDetection>,Long) -> Unit = { _,_ -> },
+    private val onGridStatus: (Int, String?) -> Unit = { _, _ -> }) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -28,10 +29,20 @@ class ExternalVisionController(context: Context, private val status: (Int) -> Un
     private var trackerGeneration = -1
     private var latest: Pair<Long,List<Detection>>? = null
     private var closed = false
+    private var usbVideoEnabled = true
     private val usb = UsbDistanceController(context, { code ->
         if (code != R.string.usb_receiving) { generation++; latest = null }
         status(code)
-    }, {}, { bytes, received -> acceptJpeg(bytes,received) }, grid = onGrid)
+    }, {}, { bytes, received ->
+        if (usbVideoEnabled) acceptJpeg(bytes, received)
+    }, grid = onGrid, gridStatus = onGridStatus)
+
+    internal fun setUsbVideoEnabled(enabled: Boolean) {
+        if (usbVideoEnabled == enabled) return
+        usbVideoEnabled = enabled
+        generation++
+        latest = null
+    }
 
     fun start() { usb.start() }
     fun connect() { generation++;latest=null;usb.connect() }
@@ -40,7 +51,8 @@ class ExternalVisionController(context: Context, private val status: (Int) -> Un
         latest?.takeIf { now-it.first in 0..2000 }?.let { DetectionRules.central(it.second) }
     fun hasFreshFrame(now: Long=SystemClock.elapsedRealtime()): Boolean = latest?.let { now-it.first in 0..2000 } == true
 
-    fun acceptJpeg(bytes: ByteArray, received: Long, respectExif: Boolean = false) {
+    fun acceptJpeg(bytes: ByteArray, received: Long, respectExif: Boolean = false,
+                   useFusionAspect: Boolean = !respectExif) {
         if (closed || !busy.compareAndSet(false,true)) return
         val token=generation
         worker.execute {
@@ -84,8 +96,8 @@ class ExternalVisionController(context: Context, private val status: (Int) -> Un
                     bitmap = cropped
                     decoded = bitmap
                 }
-                if (!respectExif) {
-                    // Center crop USB frames to an exact 2:1 aspect ratio.
+                if (useFusionAspect) {
+                    // ToF projection and the fused detector both use a centered 2:1 image.
                     val cropHeight = minOf(bitmap.height, bitmap.width / 2)
                     require(cropHeight > 0)
                     val cropWidth = cropHeight * 2

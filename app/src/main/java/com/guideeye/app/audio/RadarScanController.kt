@@ -23,7 +23,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     private val schedule = SelectiveSweep()
     private var maximumRangeMm = 2000
     private var regions = emptyList<SelectiveSpatialPolicy.Region>()
-    private enum class CueType { RADAR, DISTANCE, PERSON, CAUTION, DANGER }
+    private enum class CueType { RADAR, DISTANCE, CAUTION, DANGER }
     private data class Sound(val direction: Int, val type: CueType = CueType.RADAR)
     private data class Warning(val sound: Sound, val validUntil: Long, val queuedAt: Long,
                                val onPlayback: ((Long, Long) -> Unit)?)
@@ -31,6 +31,10 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
     private var warningEndsAt = 0L
     private var playingWarning: CueType? = null
     private var directions = emptyMap<Int, Sound>()
+    internal var onDistancePlayback: ((RiskLatencyLog.Sample) -> Unit)? = null
+    private data class DistanceTiming(val receivedAt: Long, val cameraReceivedAt: Long,
+                                      val decidedAt: Long, val queuedAt: Long)
+    private var distanceTiming: DistanceTiming? = null
     private var playingRegion: Int? = null
     private val cache = linkedMapOf<Sound, ShortArray>()
     private val requested = mutableSetOf<Sound>()
@@ -72,11 +76,15 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         val wanted = if (selective) {
             regions = selection.select(points.filter { it.point.rangeMm <= maximumRangeMm },
                 receivedAt, now, limit, person)
+            val decidedAt = SystemClock.elapsedRealtime()
             directions = regions.associate {
-                val type = if (it.isPerson) CueType.PERSON else CueType.DISTANCE
-                it.id to Sound(engine.nearest(it.azimuth, it.elevation), type)
+                it.id to Sound(engine.nearest(it.azimuth, it.elevation), CueType.DISTANCE)
             }
             if (playingRegion != null && playingRegion !in directions) silence()
+            if (onDistancePlayback != null) {
+                distanceTiming = DistanceTiming(receivedAt, person?.cameraReceivedAt ?: -1L,
+                    decidedAt, SystemClock.elapsedRealtime())
+            }
             directions.values.toSet()
         } else RadarScanPolicy.candidates(points, now).values
             .map { Sound(engine.nearest(it.point.azimuthDegrees, it.point.elevationDegrees)) }.toSet()
@@ -107,7 +115,6 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
                     val rendered = when (sound.type) {
                         CueType.RADAR -> engine.render(sound.direction, 20)
                         CueType.DISTANCE -> engine.render(sound.direction)
-                        CueType.PERSON -> engine.renderPerson(sound.direction)
                         CueType.CAUTION -> engine.renderCaution(sound.direction)
                         CueType.DANGER -> engine.renderDanger(sound.direction)
                     }
@@ -135,6 +142,7 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         playingWarning = null
         regions = emptyList()
         directions = emptyMap()
+        distanceTiming = null
         silence()
         if(enabled)status(R.string.radar_waiting,0,0)
     }
@@ -223,12 +231,21 @@ class RadarScanController(context: Context, private val selective: Boolean = fal
         playingWarning = null
         val fresh = regions.filter { it.validUntil >= now }
         if (playingRegion != null && fresh.none { it.id == playingRegion }) silence()
-        val next = schedule.next(fresh, now) { directions[it.id] in cache }
+        var scheduledAt = now
+        val next = schedule.next(fresh, now, onScheduled = { scheduledAt = it }) { directions[it.id] in cache }
         if (next != null) {
             val samples = cache.getValue(directions.getValue(next.id))
             play(samples, SweepVolume.gain(next.rangeMm))
             playingRegion = next.id
-            schedule.played(SystemClock.elapsedRealtime(), durationMs(samples) + 50)
+            val playedAt = SystemClock.elapsedRealtime()
+            schedule.played(playedAt, durationMs(samples) + 50)
+            distanceTiming?.let { timing ->
+                val fromCamera = next.isPerson && timing.cameraReceivedAt >= 0
+                val source = if (fromCamera) "CAMERA+TOF" else "TOF"
+                val receivedAt = if (fromCamera) timing.cameraReceivedAt else timing.receivedAt
+                onDistancePlayback?.invoke(RiskLatencyLog.Sample("HRTF", source, receivedAt, timing.decidedAt,
+                    timing.queuedAt, playedAt, scheduledAt))
+            }
             played++
         }
         val code = if (fresh.isEmpty()) R.string.radar_waiting else R.string.selective_active
